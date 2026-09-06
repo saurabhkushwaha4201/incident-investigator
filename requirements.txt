@@ -4,6 +4,7 @@ sqlalchemy
 psycopg2-binary
 pgvector
 sentence-transformers
+rank-bm25
 langchain
 langchain-community
 langchain-text-splitters
