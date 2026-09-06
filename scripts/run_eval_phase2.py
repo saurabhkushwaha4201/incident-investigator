@@ -6,11 +6,19 @@ Scoring rules: identical to run_eval.py (Phase 1 baseline) —
   - Same matching: expected_source_doc title substring in retrieved incident titles
   - Same pass/fail definition: PASS = correct doc in top-5
 
-Pipeline under the scores: Phase 2 (hybrid BM25 + vector → cross-encoder reranking)
+Two modes (controls pipeline depth for layer-isolation measurement):
 
-Why keep scoring logic identical: apples-to-apples comparison with Phase 1.
-Changing the scoring method at the same time as the pipeline would conflate two
-variables. Only the pipeline changes; the ruler stays the same.
+  python scripts/run_eval_phase2.py              # Run C: full pipeline (hybrid + reranker)
+  python scripts/run_eval_phase2.py --no-rerank  # Run B: hybrid BM25+vector, no reranker
+
+Run B isolates BM25's contribution independently of the reranker.
+Run C shows the reranker's marginal contribution on top of BM25.
+Run A (chunking-only) uses run_eval.py unchanged (retrieve_top_k, no BM25, no reranker).
+
+Why three separate runs:
+  All three layers (chunking, BM25, reranker) were built together but must be
+  measured independently to answer "which layer fixed which failure mode."
+  See implementation_plan.md sequencing section.
 
 Additional output vs run_eval.py:
   - Per-query latency (ms) — feeds Phase 3 agentic-retry budget decision
@@ -18,7 +26,9 @@ Additional output vs run_eval.py:
 
 Run from project root:
     python scripts/run_eval_phase2.py
+    python scripts/run_eval_phase2.py --no-rerank
 """
+import argparse
 import json
 import os
 import sys
@@ -38,10 +48,17 @@ def load_eval_set():
         return json.load(f)
 
 
-def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list):
-    print("=======================================================")
-    print("PHASE 2 EVALUATION (Hybrid BM25 + Vector + Reranker)")
-    print("=======================================================\n")
+def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list, no_rerank: bool = False):
+    mode_label = "Run B: Hybrid BM25+Vector (no reranker)" if no_rerank else "Run C: Hybrid BM25+Vector + Reranker"
+    print("=" * 60)
+    print(f"PHASE 2 EVALUATION — {mode_label}")
+    if no_rerank:
+        print("  Top-5 = first 5 candidates from hybrid union (position order)")
+        print("  Use this to isolate BM25's contribution vs Run A (chunking-only)")
+    else:
+        print("  Top-5 = cross-encoder reranked top-5 from hybrid union")
+        print("  Reranker marginal contribution = Run C minus Run B")
+    print("=" * 60 + "\n")
 
     # Pre-fetch titles so we can map incident_id → title
     incidents = db.query(Incident.id, Incident.title).all()
@@ -72,7 +89,13 @@ def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list):
 
         t0 = time.perf_counter()
         candidates = retrieve_hybrid(db, query, bm25_index, k=20)
-        results    = rerank(query, candidates, top_k=5)
+        if no_rerank:
+            # Run B: take the first 5 from the hybrid union in position order
+            # (vector hits first, BM25-only hits appended). No cross-encoder inference.
+            results = candidates[:5]
+        else:
+            # Run C: full pipeline — cross-encoder reranks all candidates
+            results = rerank(query, candidates, top_k=5)
         elapsed_ms = (time.perf_counter() - t0) * 1000
         latencies_ms.append(elapsed_ms)
 
@@ -114,10 +137,10 @@ def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list):
     if latencies_ms:
         mean_ms = sum(latencies_ms) / len(latencies_ms)
         max_ms  = max(latencies_ms)
-        print(f"\nRetrieval + rerank latency (hybrid pipeline only, excluding LLM):")
+        latency_label = "Hybrid retrieval only (no reranker)" if no_rerank else "Hybrid retrieval + reranker"
+        print(f"\nLatency ({latency_label}, excluding LLM):")
         print(f"  Mean: {mean_ms:.0f}ms  |  Max: {max_ms:.0f}ms  |  n={len(latencies_ms)}")
         print(f"  Phase 1 POST /query baseline: ~1400–2100ms total")
-        print(f"  (Reranker latency is the new addition — Phase 1 had no reranking step)")
 
     # ── Misses ─────────────────────────────────────────────────────────────
     if misses:
@@ -136,20 +159,38 @@ def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list):
     print(f"\nInsufficient-evidence queries ({len(unscored_items)}): NOT scored.")
     print("  Phase 3 confidence gate will be evaluated against these separately.")
 
-    # ── Phase 2 summary ───────────────────────────────────────────────────
-    print("\n" + "="*55)
-    print("PHASE 2 RESULTS (compare against Phase 1 baseline)")
+    # ── Summary ───────────────────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print(f"RESULTS — {mode_label}")
     print(f"  Top-5 Accuracy: {correct_top5}/{total} ({correct_top5/total*100:.1f}%)  [Phase 1: 96–97%]")
     print(f"  Top-1 Accuracy: {correct_top1}/{total} ({correct_top1/total*100:.1f}%)  [Phase 1: 60.0%]")
     print(f"  Targets: Top-5=100%, Top-1>85%, Paraphrased Top-1>75%")
-    print("="*55)
+    if no_rerank:
+        print("  NOTE: Run B (BM25 isolation). Run without --no-rerank to get Run C (full pipeline).")
+    else:
+        print("  NOTE: Run C (full pipeline). Run with --no-rerank to isolate BM25 contribution (Run B).")
+    print("=" * 60)
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(
+        description="Phase 2 retrieval eval. Use --no-rerank for Run B (BM25 isolation)."
+    )
+    parser.add_argument(
+        "--no-rerank",
+        action="store_true",
+        help=(
+            "Run B: skip the cross-encoder reranker. Top-5 = first 5 candidates from "
+            "the hybrid union in position order. Use to isolate BM25's contribution "
+            "independently of the reranker."
+        ),
+    )
+    args = parser.parse_args()
+
     db = SessionLocal()
     try:
         print("Building BM25 index from current corpus...")
         bm25_index = BM25Index(db)
-        run_retrieval_eval(db, bm25_index, load_eval_set())
+        run_retrieval_eval(db, bm25_index, load_eval_set(), no_rerank=args.no_rerank)
     finally:
         db.close()
