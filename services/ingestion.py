@@ -9,6 +9,14 @@ All three DB writes (incident row, chunks, logs) happen in one transaction —
 an incident record is atomic. A partial write (postmortem without logs, or
 vice versa) is never committed.
 
+Phase 2 changes:
+  - _ingest_postmortem_chunks() now calls chunk_text_by_headers() instead of
+    chunk_text(), populating section_type on each Chunk row.
+  - create_incident() accepts an optional bm25_index arg. If provided, it calls
+    bm25_index.rebuild(db) after commit so the in-memory BM25 snapshot stays
+    consistent with the live vector index. See services/bm25_index.py for the
+    rebuild-after-commit limitation (known, accepted).
+
 Log generation design:
   - _LOG_MESSAGE_TEMPLATES defines realistic log messages per service.
   - For each timeline event, a burst of ERROR/WARN logs is generated
@@ -25,7 +33,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from models.db_models import Incident, Chunk, LogEntry
-from services.embedder import chunk_text, embed_texts
+from services.embedder import chunk_text_by_headers, embed_texts
 
 # =============================================================================
 # Log message templates — one entry per known service.
@@ -99,13 +107,25 @@ def create_incident(
     postmortem_body: str,
     service_tags: list[str],
     timeline: list[dict],
+    bm25_index=None,  # type: BM25Index | None  — optional, avoids circular import
 ) -> Incident:
     """
     Create one incident record atomically:
       1. Insert the incident row
-      2. Chunk + embed the postmortem body → insert chunks
+      2. Chunk + embed the postmortem body → insert chunks (Phase 2: section-aware)
       3. Generate synthetic log rows → insert logs
     All three are committed together or not at all.
+
+    bm25_index (optional):
+      If provided, bm25_index.rebuild(db) is called after commit so the
+      in-memory BM25 snapshot reflects the new incident immediately — matching
+      the behaviour of the live vector index. Pass app.state.bm25_index from
+      the router. The seed script (no app.state) omits it; that's fine since
+      the app is always restarted after a full re-seed.
+
+      If rebuild() raises, the incident is already committed and visible to
+      vector search; it will be absent from BM25 until the next successful
+      rebuild. Known, accepted tradeoff — see services/bm25_index.py.
     """
     incident = Incident(
         title=title,
@@ -121,20 +141,29 @@ def create_incident(
 
     db.commit()
     db.refresh(incident)
+
+    # Rebuild BM25 snapshot so the new incident is searchable by both retrievers.
+    # Called after db.refresh() — incident is fully committed and stable.
+    if bm25_index is not None:
+        bm25_index.rebuild(db)
+
     return incident
 
 
 def _ingest_postmortem_chunks(db: Session, incident: Incident) -> None:
-    """Chunk the postmortem body, embed each chunk, persist to `chunks` table."""
-    chunks = chunk_text(incident.postmortem_body)
-    vectors = embed_texts(chunks)
-    for idx, (text, vector) in enumerate(zip(chunks, vectors)):
+    """
+    Chunk the postmortem body by ## headers (Phase 2), embed each chunk,
+    persist to the `chunks` table with section_type populated.
+    """
+    chunk_dicts = chunk_text_by_headers(incident.postmortem_body)
+    texts = [c["text"] for c in chunk_dicts]
+    vectors = embed_texts(texts)
+    for idx, (chunk_dict, vector) in enumerate(zip(chunk_dicts, vectors)):
         db.add(Chunk(
             incident_id=incident.id,
-            chunk_text=text,
+            chunk_text=chunk_dict["text"],
             chunk_index=idx,
-            section_type=None,  # Phase 1: naive chunking, no section metadata.
-                                 # Phase 2 structure-aware chunking fills this in.
+            section_type=chunk_dict["section_type"],  # Phase 2: populated from header
             embedding=vector,
         ))
 
