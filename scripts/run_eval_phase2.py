@@ -39,8 +39,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from db.database import SessionLocal
 from models.db_models import Incident
 from services.bm25_index import BM25Index
-from services.retrieval import retrieve_hybrid
+from services.retrieval import retrieve_hybrid, _retrieve_vector
 from services.reranker import rerank
+from services.diversity import cap_per_incident
 
 
 def load_eval_set():
@@ -71,6 +72,9 @@ def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list, no_rerank: bo
     correct_top5 = 0
     correct_top1 = 0
     latencies_ms: list[float] = []
+    chunk_mean_lens: list[float] = []
+    chunk_max_lens: list[int] = []
+    slow_query_details: list[dict] = []
 
     tier_stats = {
         "clear":       {"total": 0, "correct_top5": 0, "correct_top1": 0},
@@ -88,14 +92,44 @@ def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list, no_rerank: bo
         tier_stats[tier]["total"] += 1
 
         t0 = time.perf_counter()
-        candidates = retrieve_hybrid(db, query, bm25_index, k=20)
+        
         if no_rerank:
-            # Run B: take the first 5 from the hybrid union in position order
-            # (vector hits first, BM25-only hits appended). No cross-encoder inference.
-            results = candidates[:5]
+            # Run B: Reciprocal Rank Fusion (RRF) to isolate BM25 vs Vector
+            vector_hits = _retrieve_vector(db, query, k=20)
+            bm25_hits = bm25_index.search(query, k=20)
+            
+            rrf_scores = {}
+            for rank, hit in enumerate(vector_hits):
+                cid = hit["chunk_id"]
+                rrf_scores[cid] = rrf_scores.get(cid, 0) + 1.0 / (60 + rank + 1)
+            for rank, hit in enumerate(bm25_hits):
+                cid = hit["chunk_id"]
+                rrf_scores[cid] = rrf_scores.get(cid, 0) + 1.0 / (60 + rank + 1)
+                
+            seen = set()
+            rrf_candidates = []
+            for hit in vector_hits + bm25_hits:
+                cid = hit["chunk_id"]
+                if cid not in seen:
+                    seen.add(cid)
+                    # Use 'reranker_score' key temporarily for sorting
+                    hit["reranker_score"] = rrf_scores[cid]
+                    rrf_candidates.append(hit)
+            
+            rrf_candidates.sort(key=lambda x: -x["reranker_score"])
+            results = cap_per_incident(rrf_candidates, cap=2, target_k=5)
         else:
-            # Run C: full pipeline — cross-encoder reranks all candidates
-            results = rerank(query, candidates, top_k=5)
+            # Run C: full pipeline — cross-encoder reranks all hybrid candidates
+            candidates = retrieve_hybrid(db, query, bm25_index, k=20)
+            # Track candidate text lengths before reranking
+            cand_lens = [len(c["chunk_text"]) for c in candidates]
+            q_mean_len = sum(cand_lens) / len(cand_lens) if cand_lens else 0
+            q_max_len = max(cand_lens) if cand_lens else 0
+            chunk_mean_lens.append(q_mean_len)
+            chunk_max_lens.append(q_max_len)
+            reranked_all = rerank(query, candidates, top_k=40)
+            results = cap_per_incident(reranked_all, cap=2, target_k=5)
+            
         elapsed_ms = (time.perf_counter() - t0) * 1000
         latencies_ms.append(elapsed_ms)
 
@@ -140,7 +174,24 @@ def run_retrieval_eval(db, bm25_index: BM25Index, eval_data: list, no_rerank: bo
         latency_label = "Hybrid retrieval only (no reranker)" if no_rerank else "Hybrid retrieval + reranker"
         print(f"\nLatency ({latency_label}, excluding LLM):")
         print(f"  Mean: {mean_ms:.0f}ms  |  Max: {max_ms:.0f}ms  |  n={len(latencies_ms)}")
-        print(f"  Phase 1 POST /query baseline: ~1400–2100ms total")
+
+    if not no_rerank and chunk_mean_lens:
+        overall_mean_len = sum(chunk_mean_lens) / len(chunk_mean_lens)
+        overall_max_len  = max(chunk_max_lens)
+        print(f"\nCandidate chunk_text lengths (chars) across all Run C queries:")
+        print(f"  Mean of per-query means: {overall_mean_len:.0f} chars")
+        print(f"  Max single chunk:        {overall_max_len} chars")
+        print(f"  Benchmark used synthetic 200-char chunks — delta explains reranker latency gap")
+        print(f"\nSlow queries (>2000ms) with their candidate pool lengths:")
+        for lat, mean_l, max_l, qid in sorted(
+            zip(latencies_ms, chunk_mean_lens, chunk_max_lens,
+                [e["id"] for e in scored_items]),
+            key=lambda x: -x[0]
+        ):
+            if lat > 2000:
+                print(f"  [{qid}] {lat:.0f}ms — mean chunk: {mean_l:.0f} chars, max chunk: {max_l} chars")
+            else:
+                break
 
     # ── Misses ─────────────────────────────────────────────────────────────
     if misses:

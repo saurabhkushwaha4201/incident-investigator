@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from models.db_models import Chunk
 from services.embedder import embed_texts
+from services.diversity import cap_per_incident
 
 
 # =============================================================================
@@ -118,23 +119,27 @@ def retrieve_hybrid(
     return candidates
 
 
-def _retrieve_vector(db: Session, query: str, k: int = 20) -> list[dict]:
+def _retrieve_vector(db: Session, query: str, k: int = 20, cap: int | None = 3) -> list[dict]:
     """
     Same cosine-distance logic as retrieve_top_k() but returns chunk_id in the
     dict (required for chunk-level dedup in retrieve_hybrid).
+    
+    Now over-fetches and caps at 3 chunks per incident_id to prevent single-document monopoly.
+    If cap is None, returns raw top k.
 
     Private helper — not called directly by routers or eval scripts.
     """
     query_vector = embed_texts([query])[0]
 
+    fetch_k = max(k * 3, 60) if cap else k
     results = (
         db.query(Chunk)
         .order_by(Chunk.embedding.cosine_distance(query_vector))
-        .limit(k)
+        .limit(fetch_k)
         .all()
     )
 
-    return [
+    raw_candidates = [
         {
             "chunk_id":    str(c.id),
             "incident_id": str(c.incident_id),
@@ -143,3 +148,7 @@ def _retrieve_vector(db: Session, query: str, k: int = 20) -> list[dict]:
         }
         for c in results
     ]
+    
+    if cap:
+        return cap_per_incident(raw_candidates, cap=cap, target_k=k)
+    return raw_candidates[:k]

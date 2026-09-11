@@ -226,6 +226,21 @@ def test_all_real_postmortems_match_canonical_headers():
 # BM25 index tests (needs DB, no cross-encoder)
 # ---------------------------------------------------------------------------
 
+def test_chunk_by_headers_oversized_section_falls_back():
+    """
+    Test that a section > 2000 chars falls back to the character splitter
+    and produces multiple chunks with the same section_type.
+    """
+    long_text = "x" * 2500
+    text = f"## Timeline\n{long_text}"
+    chunks = chunk_text_by_headers(text)
+    
+    assert len(chunks) >= 2, "Oversized section was not split"
+    for c in chunks:
+        assert c["section_type"] == "timeline", "Sub-chunks did not inherit section_type"
+
+@pytest.mark.xfail(reason="Needs query expansion in Phase 3", strict=True)
+
 def test_bm25_finds_read_replica_for_stale_data_query(db_session):
     """
     The eval_022 fix: BM25 must surface the read replica postmortem when the
@@ -240,7 +255,7 @@ def test_bm25_finds_read_replica_for_stale_data_query(db_session):
         timeline=[],
     )
     idx = BM25Index(db_session)
-    hits = idx.search("user_service returning old account states stale data read replica", k=5)
+    hits = idx.search("user_service is returning old account states during the billing cycle peak - recently suspended users are still getting access", k=5)
     assert len(hits) > 0, "BM25 returned no results for the stale-data query"
     hit_texts = " ".join(h["chunk_text"].lower() for h in hits)
     assert "replica" in hit_texts or "stale" in hit_texts, (

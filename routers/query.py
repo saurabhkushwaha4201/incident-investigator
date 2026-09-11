@@ -20,6 +20,7 @@ from db.database import get_db
 from models.schemas import QueryRequest, QueryResponse
 from services.retrieval import retrieve_hybrid
 from services.reranker import rerank
+from services.diversity import cap_per_incident
 from services.llm import generate, build_query_prompt, INVESTIGATOR_SYSTEM_PROMPT, Role
 
 router = APIRouter()
@@ -43,13 +44,16 @@ def query_incidents(
 
     # Phase 2 pipeline: hybrid retrieval → rerank → generate
     candidates = retrieve_hybrid(db, payload.query, bm25_index, k=20)
-    reranked   = rerank(payload.query, candidates, top_k=payload.k)
+    
+    # Rerank all 40 candidates, then cap to 2 chunks per incident, target 5 total
+    reranked_all = rerank(payload.query, candidates, top_k=40)
+    capped_reranked = cap_per_incident(reranked_all, cap=2, target_k=payload.k)
 
-    prompt = build_query_prompt(payload.query, reranked)
+    prompt = build_query_prompt(payload.query, capped_reranked)
     answer = generate(prompt, role=Role.RUNTIME, system=INVESTIGATOR_SYSTEM_PROMPT)
 
     # Preserve reranker order: highest-ranked incident first.
     # dict.fromkeys() deduplicates while keeping first-seen (= highest-score) order.
-    cited = list(dict.fromkeys(c["incident_id"] for c in reranked))
+    cited = list(dict.fromkeys(c["incident_id"] for c in capped_reranked))
 
     return QueryResponse(answer=answer, cited_incidents=cited)

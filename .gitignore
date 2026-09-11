@@ -31,4 +31,3 @@ Thumbs.db
 # Postgres data volume (managed by Docker)
 pgdata/
 scratch/
-docs

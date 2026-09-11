@@ -152,6 +152,11 @@ def chunk_text_by_headers(text: str) -> list[dict]:
 
         section_type = HEADER_TO_SECTION_TYPE.get(header_label, None)
 
+        # Skip chunks that are purely metadata (Date, Authors, Status)
+        # They add noise to the retrieval pool without providing diagnostic value
+        if section_type == "metadata":
+            continue
+
         # Oversized section: fall back to _splitter within section, inherit section_type
         if len(full_section_text) > MAX_SECTION_CHARS:
             sub_texts = _splitter.split_text(full_section_text)

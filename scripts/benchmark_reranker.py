@@ -58,22 +58,19 @@ for _ in range(N_RUNS):
     rerank(QUERY, CANDIDATES, top_k=5)
 elapsed_ms = (time.perf_counter() - start) / N_RUNS * 1000
 
-# Phase 1 POST /query baseline midpoint
-PHASE1_BASELINE_MS = 1750
-
 print(f"Results:")
-print(f"  Reranker latency at pool-size 40: {elapsed_ms:.1f}ms (avg over {N_RUNS} runs)")
-print(f"  Phase 1 POST /query baseline:     ~1400–2100ms (~{PHASE1_BASELINE_MS}ms midpoint)")
-print(f"  Estimated Phase 2 POST /query:    ~{PHASE1_BASELINE_MS + elapsed_ms:.0f}ms")
+print(f"  Reranker-only latency at pool-size 40: {elapsed_ms:.1f}ms (avg over {N_RUNS} runs)")
+print(f"  Candidate pool:                        40 chunks, 200-char synthetic text each")
+print(f"  NOTE: Real pipeline latency will differ — real postmortem chunks are longer,")
+print(f"        and cross-encoder cost scales with (query_len + chunk_text_len).")
 print()
 print("Interpretation:")
 if elapsed_ms < 200:
-    print(f"  ✓ {elapsed_ms:.0f}ms is within Phase 3 agentic-retry budget.")
-    print(f"    Two retrieval calls per agentic turn ≈ {2 * (PHASE1_BASELINE_MS + elapsed_ms):.0f}ms — demo-viable.")
+    print(f"  Synthetic benchmark: {elapsed_ms:.0f}ms — within 200ms threshold.")
+    print(f"  Real pipeline latency may be higher if chunk texts are longer than 200 chars.")
 elif elapsed_ms < 500:
-    print(f"  ~ {elapsed_ms:.0f}ms is borderline. Phase 3 agentic loops with multiple")
-    print(f"    retrieval calls may push total latency past demo-viable limits.")
-    print(f"    Measure total POST /query latency (including LLM) before deciding.")
+    print(f"  Synthetic benchmark: {elapsed_ms:.0f}ms — borderline.")
+    print(f"  Run run_eval_phase2.py for real pipeline latency with actual chunk lengths.")
 else:
-    print(f"  ✗ {elapsed_ms:.0f}ms exceeds 500ms. Report honestly in Phase 2 findings.")
-    print(f"    Phase 3's agentic retry loop should be designed around this constraint.")
+    print(f"  Synthetic benchmark: {elapsed_ms:.0f}ms — exceeds 500ms on synthetic 200-char input.")
+    print(f"  Real pipeline latency will be higher. Run run_eval_phase2.py to measure.")

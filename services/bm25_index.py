@@ -41,6 +41,7 @@ from rank_bm25 import BM25Okapi
 from sqlalchemy.orm import Session
 
 from models.db_models import Chunk
+from services.diversity import cap_per_incident
 
 logger = logging.getLogger(__name__)
 
@@ -104,7 +105,7 @@ class BM25Index:
         """
         self._build(db)
 
-    def search(self, query: str, k: int = 20) -> list[dict]:
+    def search(self, query: str, k: int = 20, cap: int | None = 3) -> list[dict]:
         """
         Return up to k chunks with non-zero BM25 score for the given query.
 
@@ -123,13 +124,14 @@ class BM25Index:
         tokenized_query = self._tokenize(query)
         scores = self._bm25.get_scores(tokenized_query)
 
+        fetch_k = max(k * 3, 60) if cap else k
         # Sort all non-zero-score indices by descending score
         ranked_indices = sorted(
             (i for i in range(len(scores)) if scores[i] != 0),
             key=lambda i: -scores[i],
-        )[:k]
+        )[:fetch_k]
 
-        return [
+        raw_candidates = [
             {
                 "chunk_id":    str(self._chunks[i].id),
                 "incident_id": str(self._chunks[i].incident_id),
@@ -138,3 +140,7 @@ class BM25Index:
             }
             for i in ranked_indices
         ]
+        
+        if cap:
+            return cap_per_incident(raw_candidates, cap=cap, target_k=k)
+        return raw_candidates[:k]
