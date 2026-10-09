@@ -1,0 +1,310 @@
+"""
+services/agent.py — LangGraph orchestration for Phase 3 Agentic Loop.
+
+Implements the flow:
+  Query -> Rewrite -> Retrieve -> Confidence Check -> (Generate OR Retry OR Abstain)
+"""
+import logging
+import numpy as np
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field
+
+from langgraph.graph import StateGraph, END
+
+from db.database import SessionLocal
+from services.bm25_index import BM25Index
+from services.embedder import embed_texts
+from services.retrieval import retrieve_hybrid
+from services.reranker import rerank, rerank_by_summary
+from services.llm import (
+    rewrite_query,
+    check_confidence,
+    check_abstain,
+    generate,
+    build_query_prompt,
+    Role
+)
+
+logger = logging.getLogger(__name__)
+
+MAX_RETRIES = 2
+
+class AgentState(BaseModel):
+    query: str
+    rewritten_query: str = ""
+    candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    confidence: str = ""          # HIGH | MEDIUM | LOW
+    retry_count: int = 0
+    abstained: bool = False
+    answer: Optional[str] = None
+
+
+def _cosine_similarity(a: list[float], b: list[float]) -> float:
+    return float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
+
+
+def rewrite_query_node(state: AgentState) -> dict:
+    if state.rewritten_query == "":
+        # Attempt 0: Do NOT rewrite. Use original query to preserve Phase 2 baseline.
+        return {"rewritten_query": state.query}
+    
+    new_retry_count = state.retry_count + 1
+    
+    if new_retry_count == 1:
+        rw = rewrite_query(state.query)
+        return {"rewritten_query": rw, "retry_count": new_retry_count}
+    
+    # Retry attempt 2
+    retry_rw = rewrite_query(state.query, previous_rewrite=state.rewritten_query)
+    
+    # Guard against retry degeneration (Decision 6)
+    orig_vec = embed_texts([state.rewritten_query])[0]
+    retry_vec = embed_texts([retry_rw])[0]
+    sim = _cosine_similarity(orig_vec, retry_vec)
+    
+    if sim > 0.95:
+        logger.warning(
+            "Retry rewrite too similar to original (sim=%.3f) — treating as budget exhausted",
+            sim,
+        )
+        return {"retry_count": MAX_RETRIES, "rewritten_query": state.rewritten_query}
+    
+    return {"rewritten_query": retry_rw, "retry_count": new_retry_count}
+
+
+def retrieve_node(state: AgentState) -> dict:
+    db = SessionLocal()
+    try:
+        bm25_index = BM25Index(db)
+        # Fetch new candidates for the current rewritten query
+        # Fallback to state.query if rewritten_query is somehow empty
+        search_query = state.rewritten_query.strip() or state.query
+        new_candidates = retrieve_hybrid(db, search_query, bm25_index)
+        
+        # Pool new candidates with any candidates from previous attempts
+        pool = {c["chunk_id"]: c for c in state.candidates}
+        for c in new_candidates:
+            pool[c["chunk_id"]] = c
+            
+        all_candidates = list(pool.values())
+        
+        # Stage 1: narrow a large pool to a manageable shortlist using summaries
+        if state.retry_count == 0:
+            # Bypass summary reranker for Attempt 0 to perfectly match Phase 2 baseline
+            shortlist = all_candidates
+        else:
+            s0 = rerank_by_summary(state.query, all_candidates, top_k=len(all_candidates))
+            s1 = rerank_by_summary(state.rewritten_query, all_candidates, top_k=len(all_candidates))
+            s0_map = {c['chunk_id']: c['reranker_score'] for c in s0}
+            s1_map = {c['chunk_id']: c['reranker_score'] for c in s1}
+            for c in all_candidates:
+                c['reranker_score'] = max(s0_map.get(c['chunk_id'], -999), s1_map.get(c['chunk_id'], -999))
+            all_candidates.sort(key=lambda x: x['reranker_score'], reverse=True)
+            shortlist = all_candidates[:20]
+
+        # Stage 2: full-text rerank only the shortlist
+        if state.retry_count == 0:
+            ranked_pool = rerank(state.query, shortlist, top_k=40)
+        else:
+            r0 = rerank(state.query, shortlist, top_k=20)
+            r1 = rerank(state.rewritten_query, shortlist, top_k=20)
+            r0_map = {c['chunk_id']: c['reranker_score'] for c in r0}
+            r1_map = {c['chunk_id']: c['reranker_score'] for c in r1}
+            for c in shortlist:
+                c['reranker_score'] = max(r0_map.get(c['chunk_id'], -999), r1_map.get(c['chunk_id'], -999))
+            shortlist.sort(key=lambda x: x['reranker_score'], reverse=True)
+            ranked_pool = shortlist
+        
+        from services.utils import norm_id
+        # cap per incident, target top 5
+        capped = []
+        seen = {}
+        for c in ranked_pool:
+            inc_id = norm_id(c["incident_id"])
+            if seen.get(inc_id, 0) < 2:
+                capped.append(c)
+                seen[inc_id] = seen.get(inc_id, 0) + 1
+            if len(capped) == 5:
+                break
+                
+        return {"candidates": capped}
+    finally:
+        db.close()
+
+
+def confidence_check_node(state: AgentState) -> dict:
+    top3 = state.candidates[:3]
+    cr = check_confidence(state.rewritten_query, top3)
+    
+    updates = {"confidence": cr.confidence}
+    return updates
+
+
+def generate_node(state: AgentState) -> dict:
+    prompt = build_query_prompt(state.query, state.candidates)
+    answer = generate(prompt, role=Role.RUNTIME)
+    return {"answer": answer}
+
+
+def abstain_node(state: AgentState) -> dict:
+    top3 = state.candidates[:3]
+    # Check if we should genuinely abstain even after retries
+    summaries = [c.get("chunk_summary") or c.get("chunk_text", "")[:150] for c in top3]
+    ar = check_abstain(state.query, summaries)
+    
+    if ar.abstain:
+        return {
+            "abstained": True,
+            "answer": "Insufficient information to answer this query from the provided postmortems."
+        }
+    else:
+        # Fall back to generation if LLM decides not to abstain
+        prompt = build_query_prompt(state.query, state.candidates)
+        answer = generate(prompt, role=Role.RUNTIME)
+        return {"answer": answer, "abstained": False}
+
+def precheck_node(state: AgentState) -> dict:
+    prompt = (
+        f"Query: {state.query}\n\n"
+        "Does this query provide enough specific details (like a service name, "
+        "error code, specific user-visible symptom, or system component) to search an incident database? "
+        "Or is it entirely vague (e.g. 'it broke', 'users are complaining', 'fix the bug')? "
+        "A specific symptom like 'users are logged out', 'threads piling up', or 'connection errors' IS specific enough. Err on the side of true.\n"
+        "Respond with valid JSON only.\n"
+        'Schema: {"is_specific_enough": true|false, "reasoning": "<one sentence>"}'
+    )
+    from services.llm import generate_structured
+    try:
+        data = generate_structured(prompt, system="You evaluate query specificity for incident search.")
+        if not data.get("is_specific_enough", True):
+            return {"abstained": True, "answer": "This query is too vague to search the incident database. Please provide more details like service names, error codes, or specific symptoms."}
+    except Exception as e:
+        logger.warning(f"precheck_node failed: {e}")
+    return {}
+
+
+def route_after_precheck(state: AgentState) -> str:
+    if state.abstained:
+        return "end"
+    return "rewrite"
+
+
+def route_after_confidence(state: AgentState) -> str:
+    if state.confidence in ("HIGH", "MEDIUM"):
+        return "generate"
+    if state.retry_count < MAX_RETRIES:
+        return "rewrite"
+    return "abstain"
+
+
+
+def build_graph() -> StateGraph:
+    workflow = StateGraph(AgentState)
+    
+    workflow.add_node("precheck", precheck_node)
+    workflow.add_node("rewrite", rewrite_query_node)
+    workflow.add_node("retrieve", retrieve_node)
+    workflow.add_node("confidence", confidence_check_node)
+    workflow.add_node("generate", generate_node)
+    workflow.add_node("abstain", abstain_node)
+    
+    workflow.set_entry_point("precheck")
+    
+    workflow.add_conditional_edges(
+        "precheck",
+        route_after_precheck,
+        {
+            "end": END,
+            "rewrite": "rewrite"
+        }
+    )
+    
+    workflow.add_edge("rewrite", "retrieve")
+    workflow.add_edge("retrieve", "confidence")
+    
+    workflow.add_conditional_edges(
+        "confidence",
+        route_after_confidence,
+        {
+            "generate": "generate",
+            "rewrite": "rewrite",
+            "abstain": "abstain"
+        }
+    )
+    
+    workflow.add_edge("generate", END)
+    workflow.add_edge("abstain", END)
+    
+    return workflow.compile()
+
+
+agent_graph = build_graph()
+
+
+def run_agent(query: str) -> AgentState:
+    """
+    Entry point to invoke the Phase 3 Agent on a single query.
+    Returns the final AgentState.
+    """
+    initial_state = AgentState(query=query)
+    result_dict = agent_graph.invoke(initial_state.model_dump())
+    return AgentState(**result_dict)
+
+
+def build_scoring_graph() -> StateGraph:
+    """
+    A lighter graph used only for bulk eval scoring.
+    Stops after confidence/abstain check instead of calling generate_node,
+    saving thousands of tokens since scoring metrics don't need the answer string.
+    """
+    workflow = StateGraph(AgentState)
+    
+    workflow.add_node("precheck", precheck_node)
+    workflow.add_node("rewrite", rewrite_query_node)
+    workflow.add_node("retrieve", retrieve_node)
+    workflow.add_node("confidence", confidence_check_node)
+    workflow.add_node("abstain", abstain_node)
+    
+    workflow.set_entry_point("precheck")
+    
+    workflow.add_conditional_edges(
+        "precheck",
+        route_after_precheck,
+        {
+            "end": END,
+            "rewrite": "rewrite"
+        }
+    )
+    
+    workflow.add_edge("rewrite", "retrieve")
+    workflow.add_edge("retrieve", "confidence")
+    
+    def route_scoring(state: AgentState) -> str:
+        # If we reached HIGH/MEDIUM, we are done (no generation)
+        if state.confidence in ("HIGH", "MEDIUM"):
+            return "end"
+        if state.retry_count <= MAX_RETRIES:
+            return "rewrite"
+        return "abstain"
+        
+    workflow.add_conditional_edges(
+        "confidence",
+        route_scoring,
+        {
+            "end": END,
+            "rewrite": "rewrite",
+            "abstain": "abstain"
+        }
+    )
+    
+    workflow.add_edge("abstain", END)
+    
+    return workflow.compile()
+
+
+scoring_graph = build_scoring_graph()
+
+def run_scoring_agent(query: str) -> AgentState:
+    initial_state = AgentState(query=query)
+    result_dict = scoring_graph.invoke(initial_state.model_dump())
+    return AgentState(**result_dict)

@@ -33,7 +33,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 
 from models.db_models import Incident, Chunk, LogEntry
-from services.embedder import chunk_text_by_headers, embed_texts
+from services.embedder import chunk_text_by_headers, embed_texts, make_chunk_summary_cheap
 
 # =============================================================================
 # Log message templates — one entry per known service.
@@ -153,7 +153,11 @@ def create_incident(
 def _ingest_postmortem_chunks(db: Session, incident: Incident) -> None:
     """
     Chunk the postmortem body by ## headers (Phase 2), embed each chunk,
-    persist to the `chunks` table with section_type populated.
+    persist to the `chunks` table with section_type and chunk_summary populated.
+
+    Phase 3: chunk_summary is now populated at ingest time by
+    make_chunk_summary_cheap(). Used by rerank_by_summary() in place of the
+    full chunk_text to reduce cross-encoder input length ~3-5x.
     """
     chunk_dicts = chunk_text_by_headers(incident.postmortem_body)
     texts = [c["text"] for c in chunk_dicts]
@@ -164,6 +168,10 @@ def _ingest_postmortem_chunks(db: Session, incident: Incident) -> None:
             chunk_text=chunk_dict["text"],
             chunk_index=idx,
             section_type=chunk_dict["section_type"],  # Phase 2: populated from header
+            chunk_summary=make_chunk_summary_cheap(    # Phase 3: short summary for reranking
+                chunk_dict["section_type"],
+                chunk_dict["text"],
+            ),
             embedding=vector,
         ))
 

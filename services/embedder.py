@@ -10,6 +10,12 @@ Phase 2 upgrade: chunk_text_by_headers() — splits on ## section headers first,
          with a populated section_type. Falls back to RecursiveCharacterTextSplitter
          within any oversized section (mainly long Timelines).
 
+Phase 3 addition: make_chunk_summary_cheap() — generates a short (~1-sentence)
+         summary per chunk. Used by rerank_by_summary() (services/reranker.py)
+         instead of full chunk_text to cut cross-encoder input length ~3-5x.
+         Populated at ingestion and backfilled for existing rows by
+         scripts/backfill_chunk_summaries.py.
+
 Embedding model: all-MiniLM-L6-v2
   - Dimension: 384 (must match EMBEDDING_DIM in models/db_models.py)
   - Runs entirely locally — no API call, no cost, no network dependency
@@ -166,6 +172,75 @@ def chunk_text_by_headers(text: str) -> list[dict]:
             chunks.append({"text": full_section_text, "section_type": section_type})
 
     return chunks
+
+
+# =============================================================================
+# Phase 3: Chunk summary generation
+# =============================================================================
+
+# Matches a leading ## or ### header line (the first line of stored chunk_text,
+# because chunk_text_by_headers() always prepends the header to the section body).
+_LEADING_HEADER_RE = re.compile(r"^#+\s*.+?\n", re.DOTALL)
+
+
+def make_chunk_summary_cheap(section_type: str | None, chunk_text: str) -> str:
+    """
+    Generate a short (~1-sentence) summary of a chunk for reranking.
+
+    Why this exists:
+        The cross-encoder reranker scores (query, text) pairs. Real chunk_text
+        averages 336 chars (~500-token sections). chunk_summary targets ~100-150
+        chars — a 3-5x reduction in cross-encoder input length, which is the
+        basis for the Phase 3 latency projection (~600-900ms vs ~2100ms baseline).
+        See Decision 2 in phase3_build_decisions.md.
+
+    What it does:
+        1. Strips the leading "## Header" line that chunk_text_by_headers() always
+           prepends. Without this, the "first sentence" is the header text itself,
+           which is noise for the reranker.
+        2. Collapses internal whitespace/newlines to a single space.
+        3. Extracts the first sentence (split on ". ").
+        4. Prefixes with a human-readable section label (e.g. "Root Cause:").
+
+    Args:
+        section_type: The Chunk.section_type value (e.g. 'root_cause'), or None
+                      for chunks where section detection failed.
+        chunk_text:   The full stored chunk text (Chunk.chunk_text).
+
+    Returns:
+        A single-sentence string, always non-empty. Maximum useful length ~150 chars.
+        Falls back to the first 150 chars of the body if no sentence boundary exists.
+
+    Unit-test contract (verify against the full ~360-chunk corpus before Step 2):
+        - Output must NOT start with '#' (header stripped correctly).
+        - Output must NOT be empty or 'No content.'  for any real postmortem chunk.
+        - Output must start with '<Label>: ' where Label is the section type.
+    """
+    # Step 1: strip leading ## or ### header line
+    body = _LEADING_HEADER_RE.sub("", chunk_text.strip(), count=1).strip()
+
+    # Step 2: collapse all internal whitespace and newlines to single spaces
+    body = " ".join(body.split())
+
+    # Step 3: extract first sentence
+    if not body:
+        first_sentence = "No content."
+    else:
+        sentences = body.split(". ")
+        first_sentence = sentences[0].strip()
+        if not first_sentence:
+            # Degenerate: split produced empty first element
+            first_sentence = body[:150].strip() or "No content."
+
+    # Ensure it ends with a period
+    if first_sentence and not first_sentence.endswith("."):
+        first_sentence += "."
+
+    # Step 4: prefix with section label
+    label = section_type.replace("_", " ").title() if section_type else "Section"
+    return f"{label}: {first_sentence}"
+
+
 
 
 # =============================================================================

@@ -145,10 +145,13 @@ def _retrieve_vector(db: Session, query: str, k: int = 20, cap: int | None = 3) 
             "incident_id": str(c.incident_id),
             "chunk_text":  c.chunk_text,
             "chunk_index": c.chunk_index,
+            "chunk_summary": c.chunk_summary,
+            "section_type": c.section_type,
         }
         for c in results
     ]
     
     if cap:
+        from services.diversity import cap_per_incident
         return cap_per_incident(raw_candidates, cap=cap, target_k=k)
     return raw_candidates[:k]

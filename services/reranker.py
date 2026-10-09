@@ -20,12 +20,14 @@ Why not LLM-as-reranker:
   - LLM relevance judgment varies run-to-run (reintroduces nondeterminism)
   - CrossEncoder is specifically trained for this task; LLM scoring is off-label
 
-Latency: measured in scripts/benchmark_reranker.py at pool-size 40 (worst case).
-That number feeds Phase 3's agentic-retry budget decision.
+Latency:
+  rerank()            — measured in scripts/benchmark_reranker.py (~2126ms on real corpus)
+  rerank_by_summary() — measured in scripts/benchmark_reranker_summary.py (Step 2 target)
 """
 from sentence_transformers import CrossEncoder
 
 # Loaded once at startup. First load downloads ~65MB to HuggingFace cache.
+# Shared by both rerank() and rerank_by_summary() — one model instance, not two.
 _reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 
@@ -53,6 +55,56 @@ def rerank(query: str, candidates: list[dict], top_k: int = 5) -> list[dict]:
         return []
 
     pairs = [(query, c["chunk_text"]) for c in candidates]
+    scores = _reranker.predict(pairs)
+
+    ranked = sorted(zip(candidates, scores), key=lambda x: -x[1])
+    return [
+        {**c, "reranker_score": float(score)}
+        for c, score in ranked[:top_k]
+    ]
+
+
+# =============================================================================
+# Phase 3 — summary-based reranking
+# =============================================================================
+
+def rerank_by_summary(query: str, candidates: list[dict], top_k: int = 5) -> list[dict]:
+    """
+    Score (query, chunk_summary) pairs via cross-encoder and return top_k by score.
+
+    Phase 3 replacement for rerank() inside the agentic loop. Identical ranking
+    logic but scores against chunk_summary (~103 chars mean) instead of chunk_text
+    (~336 chars mean), reducing cross-encoder input length ~3x.
+
+    Why this matters for latency:
+        Cross-encoder inference cost scales non-linearly with input token count
+        (O(n^2) attention). Phase 2 measured ~2126ms mean retrieval latency with
+        full chunk_text. The Phase 3 target is ~600-900ms using summaries.
+        Step 2 of the build order: MEASURE this against the real eval corpus
+        (scripts/benchmark_reranker_summary.py) before building anything that
+        depends on the projection.
+
+    Fallback:
+        If chunk_summary is None for a candidate (row added before backfill ran),
+        falls back silently to chunk_text. Should not happen post-backfill.
+
+    Args:
+        query:      The (possibly rewritten) query string.
+        candidates: List of dicts from retrieve_hybrid(), each must have at least
+                    {"chunk_text": str, ...}. chunk_summary is used if present.
+        top_k:      Number of results to return (default 5).
+
+    Returns:
+        Same dicts as input, with "reranker_score" (float) added, sorted by
+        descending score, sliced to top_k.
+    """
+    if not candidates:
+        return []
+
+    pairs = [
+        (query, c.get("chunk_summary") or c["chunk_text"])
+        for c in candidates
+    ]
     scores = _reranker.predict(pairs)
 
     ranked = sorted(zip(candidates, scores), key=lambda x: -x[1])

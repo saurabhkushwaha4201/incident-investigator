@@ -137,6 +137,8 @@ class BM25Index:
                 "incident_id": str(self._chunks[i].incident_id),
                 "chunk_text":  self._chunks[i].chunk_text,
                 "chunk_index": self._chunks[i].chunk_index,
+                "chunk_summary": self._chunks[i].chunk_summary,
+                "section_type": self._chunks[i].section_type,
             }
             for i in ranked_indices
         ]

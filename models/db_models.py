@@ -64,6 +64,12 @@ class Chunk(Base):
     # Values: 'timeline', 'root_cause', 'resolution', 'related_errors', or None.
     section_type = Column(String, nullable=True)
     embedding = Column(Vector(EMBEDDING_DIM), nullable=False)
+    # Phase 3: short summary (~1 sentence) used by rerank_by_summary() instead of
+    # full chunk_text. Populated at ingestion; backfilled for existing rows by
+    # scripts/backfill_chunk_summaries.py. Nullable — rows created before Phase 3
+    # will have NULL until the backfill runs (rerank_by_summary falls back to
+    # chunk_text if NULL, so the column being absent is not a hard failure).
+    chunk_summary = Column(Text, nullable=True)
 
     incident = relationship("Incident", back_populates="chunks")
 

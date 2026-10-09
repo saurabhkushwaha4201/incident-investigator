@@ -1,3 +1,5 @@
+from services.utils import norm_id
+
 def cap_per_incident(results: list[dict], cap: int, target_k: int) -> list[dict]:
     """
     Takes an ordered list of candidate chunks and enforces a maximum
@@ -8,7 +10,7 @@ def cap_per_incident(results: list[dict], cap: int, target_k: int) -> list[dict]
     incident_counts = {}
 
     for r in results:
-        inc_id = r["incident_id"]
+        inc_id = norm_id(r["incident_id"])
         count = incident_counts.get(inc_id, 0)
         
         if count < cap:

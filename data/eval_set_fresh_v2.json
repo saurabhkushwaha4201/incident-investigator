@@ -1,0 +1,62 @@
+[
+  {
+    "id": "F01",
+    "query": "Someone cleared the cache during business hours and within seconds the database was buried under identical queries",
+    "expected_source_doc": "Thundering herd cache flush"
+  },
+  {
+    "id": "F02",
+    "query": "Logins succeed but the very next API call says the token has expired, and it only happens on some servers",
+    "expected_source_doc": "Clock skew JWT 401"
+  },
+  {
+    "id": "F03",
+    "query": "A user who just changed their password can still sign in with the old one for a short while",
+    "expected_source_doc": "Read replica lag stale data"
+  },
+  {
+    "id": "F04",
+    "query": "Everything touching the database hangs for about 30 seconds and then fails, across several services at once, while the database server shows low load",
+    "expected_source_doc": "Postgres pool exhaustion cascading timeout"
+  },
+  {
+    "id": "F05",
+    "query": "A brief blip in one downstream service turned into a flood of traffic several times normal as every caller kept trying again",
+    "expected_source_doc": "Retry storm amplification"
+  },
+  {
+    "id": "F06",
+    "query": "Queued emails never went out; the queue length looked normal but jobs added during a busy spell vanished",
+    "expected_source_doc": "Async queue redis eviction data loss"
+  },
+  {
+    "id": "F07",
+    "query": "Month-end invoices came in under what the usage data says, the gap is random across customers and no job failed",
+    "expected_source_doc": "Idempotent upsert race billing undercount"
+  },
+  {
+    "id": "F08",
+    "query": "During a staged rollout the same user keeps flipping between logged in and rejected on consecutive requests",
+    "expected_source_doc": "Rolling deploy mixed JWT keys"
+  },
+  {
+    "id": "F09",
+    "query": "The Android app crashes on startup for some users after the latest release",
+    "expected_source_doc": null
+  },
+  {
+    "id": "F10",
+    "query": "Our nightly warehouse export is missing a few columns",
+    "expected_source_doc": null
+  },
+  {
+    "id": "F11",
+    "query": "Something is wrong in production, please investigate",
+    "expected_source_doc": null
+  },
+  {
+    "id": "F12",
+    "query": "The billing dashboard shows the wrong currency symbol for some customers",
+    "expected_source_doc": null
+  }
+]
