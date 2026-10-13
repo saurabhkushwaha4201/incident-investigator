@@ -25,14 +25,75 @@ from services.llm import (
     Role
 )
 
-logger = logging.getLogger(__name__)
+import os
 
-MAX_RETRIES = 2
+MAX_RETRIES_DEFAULT = 2
+
+def get_max_retries() -> int:
+    override = os.getenv("MAX_RETRIES_OVERRIDE")
+    if override is not None:
+        try:
+            return int(override)
+        except ValueError:
+            pass
+    return MAX_RETRIES_DEFAULT
+
+MAX_RETRIES = MAX_RETRIES_DEFAULT
+
+
+def apply_ranking_guard(
+    attempt0_candidates: list[dict],
+    final_candidates: list[dict],
+    margin: float = 2.0
+) -> list[dict]:
+    """
+    Applies ranking guard:
+    1. The attempt-0 top-1 chunk stays in the top 5.
+    2. A retry-only chunk takes rank 1 only if it beats the attempt-0 top-1 score by >= margin (default 2.0).
+    """
+    if not attempt0_candidates or not final_candidates:
+        return [dict(c) for c in final_candidates]
+
+    guarded = [dict(c) for c in final_candidates]
+    a0_top1 = dict(attempt0_candidates[0])
+    a0_top1_chunk = a0_top1["chunk_id"]
+    a0_top1_score = a0_top1.get("reranker_score", a0_top1.get("score", 0.0))
+    a0_chunks = {c["chunk_id"] for c in attempt0_candidates}
+
+    # 1. Chunk found only on retry takes rank 1 only if score >= a0_top1_score + margin
+    r1 = guarded[0]
+    r1_chunk = r1["chunk_id"]
+    r1_score = r1.get("reranker_score", r1.get("score", 0.0))
+    is_retry_only = r1_chunk not in a0_chunks
+
+    if is_retry_only and r1_score < (a0_top1_score + margin):
+        # Guard blocks it from rank 1: restore attempt-0 top-1 to rank 1
+        existing_idx = next((i for i, c in enumerate(guarded) if c["chunk_id"] == a0_top1_chunk), -1)
+        if existing_idx != -1:
+            guarded.pop(existing_idx)
+            guarded.insert(0, a0_top1)
+        else:
+            guarded.insert(0, a0_top1)
+            guarded = guarded[:5]
+
+    # 2. Attempt-0 top-1 chunk stays in the top 5
+    top5_chunks = [c["chunk_id"] for c in guarded[:5]]
+    if a0_top1_chunk not in top5_chunks:
+        if len(guarded) >= 5:
+            guarded[4] = a0_top1
+        else:
+            guarded.append(a0_top1)
+
+    return guarded[:5]
+
 
 class AgentState(BaseModel):
     query: str
     rewritten_query: str = ""
     candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    attempt0_candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    candidates_guard_on: List[Dict[str, Any]] = Field(default_factory=list)
+    candidates_guard_off: List[Dict[str, Any]] = Field(default_factory=list)
     confidence: str = ""          # HIGH | MEDIUM | LOW
     retry_count: int = 0
     abstained: bool = False
@@ -67,7 +128,7 @@ def rewrite_query_node(state: AgentState) -> dict:
             "Retry rewrite too similar to original (sim=%.3f) — treating as budget exhausted",
             sim,
         )
-        return {"retry_count": MAX_RETRIES, "rewritten_query": state.rewritten_query}
+        return {"retry_count": get_max_retries(), "rewritten_query": state.rewritten_query}
     
     return {"rewritten_query": retry_rw, "retry_count": new_retry_count}
 
@@ -126,8 +187,27 @@ def retrieve_node(state: AgentState) -> dict:
                 seen[inc_id] = seen.get(inc_id, 0) + 1
             if len(capped) == 5:
                 break
-                
-        return {"candidates": capped}
+        if state.retry_count == 0:
+            a0_cands = [dict(c) for c in capped]
+            return {
+                "candidates": capped,
+                "attempt0_candidates": a0_cands,
+                "candidates_guard_on": [dict(c) for c in capped],
+                "candidates_guard_off": [dict(c) for c in capped],
+            }
+        else:
+            a0_cands = state.attempt0_candidates or []
+            cands_off = [dict(c) for c in capped]
+            cands_on = apply_ranking_guard(a0_cands, cands_off, margin=2.0)
+
+            enable_guard = os.getenv("ENABLE_GUARD", "1") == "1"
+            chosen_cands = cands_on if enable_guard else cands_off
+
+            return {
+                "candidates": chosen_cands,
+                "candidates_guard_on": cands_on,
+                "candidates_guard_off": cands_off,
+            }
     finally:
         db.close()
 
@@ -192,7 +272,7 @@ def route_after_precheck(state: AgentState) -> str:
 def route_after_confidence(state: AgentState) -> str:
     if state.confidence in ("HIGH", "MEDIUM"):
         return "generate"
-    if state.retry_count < MAX_RETRIES:
+    if state.retry_count < get_max_retries():
         return "rewrite"
     return "abstain"
 
@@ -283,7 +363,7 @@ def build_scoring_graph() -> StateGraph:
         # If we reached HIGH/MEDIUM, we are done (no generation)
         if state.confidence in ("HIGH", "MEDIUM"):
             return "end"
-        if state.retry_count <= MAX_RETRIES:
+        if state.retry_count < get_max_retries():
             return "rewrite"
         return "abstain"
         

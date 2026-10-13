@@ -90,6 +90,24 @@ def _get_cache_key(model: str, system: str | None, prompt: str, temperature: flo
     return h.hexdigest()
 
 
+_CALL_TOKEN_LOG: list[dict] = []
+
+def record_api_call_tokens(model: str, prompt_tokens: int, completion_tokens: int, call_type: str = ""):
+    _CALL_TOKEN_LOG.append({
+        "model": model,
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+        "call_type": call_type,
+    })
+
+def get_call_token_log() -> list[dict]:
+    return list(_CALL_TOKEN_LOG)
+
+def clear_call_token_log():
+    _CALL_TOKEN_LOG.clear()
+
+
 def generate(prompt: str, role: Role = Role.RUNTIME, system: str | None = None, temperature: float | None = None) -> str:
     """
     Single entry point for all LLM calls in the project.
@@ -99,8 +117,9 @@ def generate(prompt: str, role: Role = Role.RUNTIME, system: str | None = None, 
     provider = config["provider"]
     model = config["model"]
 
+    cache_disabled = os.getenv("LLM_CACHE_DISABLED", "0") == "1"
     cache_key = _get_cache_key(model, system, prompt, temperature)
-    if cache_key in _CACHE:
+    if not cache_disabled and cache_key in _CACHE:
         return _CACHE[cache_key]
 
     if provider == "groq":
@@ -287,8 +306,9 @@ def generate_structured(
     provider = config["provider"]
     model = config["model"]
 
+    cache_disabled = os.getenv("LLM_CACHE_DISABLED", "0") == "1"
     cache_key = _get_cache_key(model, system, prompt, 0.0)
-    if cache_key in _CACHE:
+    if not cache_disabled and cache_key in _CACHE:
         return _CACHE[cache_key]
 
     for attempt in range(2):
@@ -425,6 +445,12 @@ def _groq_call_with_retry(client, messages: list[dict], model: str, extra_kwargs
         try:
             resp = client.chat.completions.create(model=model, messages=messages, **extra_kwargs)
             actual = resp.usage.total_tokens if resp.usage else estimated_tokens
+            if resp.usage:
+                record_api_call_tokens(
+                    model=getattr(resp, "model", model),
+                    prompt_tokens=resp.usage.prompt_tokens,
+                    completion_tokens=resp.usage.completion_tokens,
+                )
             if _GROQ_RATE_LIMIT_ENABLED:
                 groq_limiter.record(actual)
             return resp.choices[0].message.content

@@ -1,0 +1,60 @@
+import pytest
+from services.agent import apply_ranking_guard
+
+def test_guard_blocks_demotion():
+    # Attempt-0 candidates: c1 is top-1 with score 10.0
+    a0_cands = [
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 10.0},
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 8.0},
+        {"chunk_id": "c3", "incident_id": "inc3", "reranker_score": 6.0},
+        {"chunk_id": "c4", "incident_id": "inc4", "reranker_score": 4.0},
+        {"chunk_id": "c5", "incident_id": "inc5", "reranker_score": 2.0},
+    ]
+
+    # Retry candidates: retry-only chunk c_retry has score 11.0 (+1.0 over c1, which is < 2.0 margin)
+    retry_cands = [
+        {"chunk_id": "c_retry", "incident_id": "inc_retry", "reranker_score": 11.0},
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 9.5},
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 8.0},
+        {"chunk_id": "c3", "incident_id": "inc3", "reranker_score": 6.0},
+        {"chunk_id": "c4", "incident_id": "inc4", "reranker_score": 4.0},
+    ]
+
+    guarded = apply_ranking_guard(a0_cands, retry_cands, margin=2.0)
+
+    # Guard blocks demotion: c1 is restored to rank 1
+    assert guarded[0]["chunk_id"] == "c1"
+    # Attempt-0 top-1 chunk stays in the top 5
+    top5_chunks = [c["chunk_id"] for c in guarded[:5]]
+    assert "c1" in top5_chunks
+    assert len(guarded) == 5
+
+
+def test_guard_allows_clearly_better_retry_chunk():
+    # Attempt-0 candidates: c1 is top-1 with score 10.0
+    a0_cands = [
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 10.0},
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 8.0},
+        {"chunk_id": "c3", "incident_id": "inc3", "reranker_score": 6.0},
+        {"chunk_id": "c4", "incident_id": "inc4", "reranker_score": 4.0},
+        {"chunk_id": "c5", "incident_id": "inc5", "reranker_score": 2.0},
+    ]
+
+    # Retry candidates: retry-only chunk c_better has score 13.0 (+3.0 over c1, which is >= 2.0 margin)
+    # c1 fell out of top 5 in raw retry ranking
+    retry_cands = [
+        {"chunk_id": "c_better", "incident_id": "inc_better", "reranker_score": 13.0},
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 8.0},
+        {"chunk_id": "c3", "incident_id": "inc3", "reranker_score": 6.0},
+        {"chunk_id": "c4", "incident_id": "inc4", "reranker_score": 4.0},
+        {"chunk_id": "c6", "incident_id": "inc6", "reranker_score": 1.0},
+    ]
+
+    guarded = apply_ranking_guard(a0_cands, retry_cands, margin=2.0)
+
+    # Retry-only chunk c_better is clearly better (+3.0 >= 2.0), so it takes rank 1
+    assert guarded[0]["chunk_id"] == "c_better"
+    # Attempt-0 top-1 chunk c1 must still stay in the top 5
+    top5_chunks = [c["chunk_id"] for c in guarded[:5]]
+    assert "c1" in top5_chunks
+    assert len(guarded) == 5
