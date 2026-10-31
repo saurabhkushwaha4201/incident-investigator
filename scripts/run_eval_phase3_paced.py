@@ -100,6 +100,9 @@ def run():
     else:
         out_file = f"{args.run_name}_{model_slug}_{mode}.jsonl"
 
+    if os.path.dirname(out_file):
+        os.makedirs(os.path.dirname(out_file), exist_ok=True)
+
     commit_hash, dirty = get_git_metadata()
     source_hashes = get_source_hashes(eval_file)
 
@@ -114,7 +117,7 @@ def run():
                 try:
                     d = json.loads(line_str)
                     # A query is completed if it produced an action other than "retry"
-                    if d.get("action") in ("generate", "abstain", "precheck_abstain") or d.get("api_failed"):
+                    if d.get("action") in ("generate", "abstain", "precheck_abstain", "low_confidence_list") or d.get("api_failed"):
                         done_keys.add((d.get("eval_id"), d.get("model", real_model), d.get("mode", mode)))
                 except json.JSONDecodeError:
                     continue
@@ -282,8 +285,16 @@ def run():
                 elif node_name == "abstain":
                     # Abstain node resolved the budget-exhausted attempt
                     is_abstained = current_state.get("abstained", False)
-                    action = "abstain" if is_abstained else "generate"
-                    abstain_source = "gate" if is_abstained else "none"
+                    is_low_conf = current_state.get("low_confidence", False)
+                    if is_abstained:
+                        action = "abstain"
+                        abstain_source = "gate"
+                    elif is_low_conf:
+                        action = "low_confidence_list"
+                        abstain_source = "none"
+                    else:
+                        action = "generate"
+                        abstain_source = "none"
 
                     all_tokens = get_call_token_log()
                     call_tokens = all_tokens[last_tokens_len:]

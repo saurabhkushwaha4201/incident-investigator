@@ -27,7 +27,7 @@ from services.llm import (
 
 import os
 
-MAX_RETRIES_DEFAULT = 2
+MAX_RETRIES_DEFAULT = 0
 
 def get_max_retries() -> int:
     override = os.getenv("MAX_RETRIES_OVERRIDE")
@@ -109,6 +109,7 @@ class AgentState(BaseModel):
     abstain_reasoning: Optional[str] = None
     rewrite_raw: Optional[str] = None
     fallback_used: bool = False
+    low_confidence: bool = False
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -253,32 +254,46 @@ def abstain_node(state: AgentState) -> dict:
             "answer": "Insufficient information to answer this query from the provided postmortems.",
             "abstain_node_called": True,
             "abstain_reasoning": ar.reasoning,
+            "low_confidence": False,
         }
     else:
-        # Fall back to generation if LLM decides not to abstain
-        prompt = build_query_prompt(state.query, state.candidates)
-        answer = generate(prompt, role=Role.RUNTIME)
+        # Option B: return deterministic list of retrieved incident titles and summaries, no generate call, no model text
+        formatted_cands = []
+        for i, c in enumerate(state.candidates[:5], 1):
+            title = c.get("incident_title") or c.get("title") or c.get("incident_id", "Unknown")
+            summary = c.get("chunk_summary") or (c.get("chunk_text", "")[:150] + "...")
+            formatted_cands.append(f"{i}. {title}: {summary}")
+        titles_summary = "Retrieved candidate incidents (low confidence):\n" + "\n".join(formatted_cands)
         return {
-            "answer": answer,
+            "answer": titles_summary,
             "abstained": False,
             "abstain_node_called": True,
             "abstain_reasoning": ar.reasoning,
+            "low_confidence": True,
         }
 
 
+PRECHECK_SYSTEM_PROMPT = (
+    "You evaluate whether technical queries contain sufficient context to search an incident postmortem database."
+)
+
+PRECHECK_USER_TEMPLATE = (
+    "Query: {query}\n\n"
+    "Determine whether the query above contains enough identifiable information to search for a related system incident.\n\n"
+    "Evaluation Criteria:\n"
+    "1. Return true if the query describes any concrete observable behavior, user-facing symptom, technical anomaly, operational failure, subsystem, or specific condition.\n"
+    "2. Return false ONLY if the query is entirely content-free, purely generic, or expresses a broad issue without any identifiable symptom, component, or failure mode.\n"
+    "3. If uncertain, default to true.\n\n"
+    "Respond with valid JSON only.\n"
+    'Schema: {"is_specific_enough": true|false, "reasoning": "<one concise sentence>"}'
+)
+
+
 def precheck_node(state: AgentState) -> dict:
-    prompt = (
-        f"Query: {state.query}\n\n"
-        "Does this query provide enough specific details (like a service name, "
-        "error code, specific user-visible symptom, or system component) to search an incident database? "
-        "Or is it entirely vague (e.g. 'it broke', 'users are complaining', 'fix the bug')? "
-        "A specific symptom like 'users are logged out', 'threads piling up', or 'connection errors' IS specific enough. Err on the side of true.\n"
-        "Respond with valid JSON only.\n"
-        'Schema: {"is_specific_enough": true|false, "reasoning": "<one sentence>"}'
-    )
+    prompt = PRECHECK_USER_TEMPLATE.replace("{query}", state.query)
     from services.llm import generate_structured
     try:
-        data = generate_structured(prompt, system="You evaluate query specificity for incident search.")
+        data = generate_structured(prompt, system=PRECHECK_SYSTEM_PROMPT)
         if not data.get("is_specific_enough", True):
             return {"abstained": True, "answer": "This query is too vague to search the incident database. Please provide more details like service names, error codes, or specific symptoms."}
     except Exception as e:

@@ -1,0 +1,25 @@
+﻿=== RETRY STATISTICS & PERFORMANCE REPORT ===
+Results File: results\main_guard_run1.jsonl
+Eval File:    data\eval_set.json
+
+1. Recovery on Hard Queries (eval_014, eval_022, eval_028):
+  eval_014   -> Attempt 0 Rank: -1 | Guard-ON Rank: -1 | Guard-OFF Rank: -1
+  eval_022   -> Attempt 0 Rank: -1 | Guard-ON Rank: -1 | Guard-OFF Rank: -1
+  eval_028   -> Attempt 0 Rank: -1 | Guard-ON Rank: -1 | Guard-OFF Rank: -1
+
+2. Retry Dynamics (Total Evaluated Queries: 35):
+  Retry Rate:             11.4% (4/35)
+  Unnecessary Retries:    3
+  Top-1 Demotions (Guard OFF): 1
+  Top-1 Demotions (Guard ON):  0
+
+3. Retrieval Latency per Attempt (retrieve_ms):
+  Note: Excluded the first row of the file to account for cold start cache/model load.
+  n:   34
+  mean: 3936.37 ms
+  p50:  3687.28 ms
+
+4. Token Consumption per Query:
+  total: 0
+  mean:  0.0
+  p50:   0.0

@@ -43,3 +43,19 @@ No tuning, hyperparameter adjustments, prompt modifications, or code alterations
 
 ## 7. No Re-runs on Gate Failures
 A hard-gate failure in any configuration is reported as a failure. It is not re-run to get a pass, except for api_failed queries.
+
+
+## Written after retries-off runs 1 and 2, before the main run
+
+### 8. Option B Selection & Specification
+Option B selected by Rule 2 (simulation: run 1 = 5 false abstains, run 2 = 2).
+Under B, when the final label is LOW and the judge returns abstain=false, the system returns a low-confidence list of retrieved incident titles and summaries.
+Action name: `low_confidence_list`. No generate call, no model-written text.
+Scoring: on answerable queries, Top-1/Top-5 are computed from the list order and it is not a false abstain. On unanswerable queries it is not an abstain; it is reported as a separate "flagged" count and is a miss for the abstain gate.
+A judge abstain=true remains an abstain and counts as a false abstain on answerable queries.
+
+### 9. Clarification on Rule 3 Retries Metric
+In Rule 3, "main run Top-1/Top-5" means the guard-on final ranking. The baseline is the better retries-off run (Top-1 23, Top-5 27). Retries stay enabled only if the main run reaches Top-1 >= 25 or Top-5 >= 29 with no gate failure.
+
+### 10. Retries-off Outcome (Rule 7)
+Retries-off outcome, recorded per Rule 7: run 1 passed all five gate items; run 2 failed Top-1 (22) and Top-5 (26). The difference is one abstain-node decision on eval_030.
