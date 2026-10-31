@@ -58,3 +58,58 @@ def test_guard_allows_clearly_better_retry_chunk():
     top5_chunks = [c["chunk_id"] for c in guarded[:5]]
     assert "c1" in top5_chunks
     assert len(guarded) == 5
+
+
+def test_guard_blocks_former_rank2_chunk_without_margin():
+    # Attempt-0 candidates: c1 is top-1 (score 10.0), c2 is rank-2 (score 8.0)
+    a0_cands = [
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 10.0},
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 8.0},
+        {"chunk_id": "c3", "incident_id": "inc3", "reranker_score": 6.0},
+        {"chunk_id": "c4", "incident_id": "inc4", "reranker_score": 4.0},
+        {"chunk_id": "c5", "incident_id": "inc5", "reranker_score": 2.0},
+    ]
+
+    # Retry candidates: former rank-2 chunk c2 is promoted to score 11.0 (+1.0 over c1, < 2.0 margin)
+    retry_cands = [
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 11.0},
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 9.5},
+        {"chunk_id": "c3", "incident_id": "inc3", "reranker_score": 6.0},
+        {"chunk_id": "c4", "incident_id": "inc4", "reranker_score": 4.0},
+        {"chunk_id": "c5", "incident_id": "inc5", "reranker_score": 2.0},
+    ]
+
+    guarded = apply_ranking_guard(a0_cands, retry_cands, margin=2.0)
+
+    # Promotion without margin is blocked: c1 restored to rank 1
+    assert guarded[0]["chunk_id"] == "c1"
+    top5_chunks = [c["chunk_id"] for c in guarded[:5]]
+    assert "c1" in top5_chunks
+    assert "c2" in top5_chunks
+    assert len(guarded) == 5
+
+
+def test_guard_raises_on_missing_score_key():
+    # Attempt-0 candidate missing both 'reranker_score' and 'score'
+    a0_cands = [
+        {"chunk_id": "c1", "incident_id": "inc1"},
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 8.0},
+    ]
+    retry_cands = [
+        {"chunk_id": "c2", "incident_id": "inc2", "reranker_score": 11.0},
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 9.5},
+    ]
+
+    with pytest.raises(KeyError, match="Candidate dict missing required score key"):
+        apply_ranking_guard(a0_cands, retry_cands, margin=2.0)
+
+    # Retry candidate missing both 'reranker_score' and 'score'
+    a0_cands_valid = [
+        {"chunk_id": "c1", "incident_id": "inc1", "reranker_score": 10.0},
+    ]
+    retry_cands_invalid = [
+        {"chunk_id": "c2", "incident_id": "inc2"},
+    ]
+
+    with pytest.raises(KeyError, match="Candidate dict missing required score key"):
+        apply_ranking_guard(a0_cands_valid, retry_cands_invalid, margin=2.0)

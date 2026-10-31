@@ -1,0 +1,11 @@
+Query: {query}
+
+Determine whether the query above contains enough identifiable information to search for a related system incident.
+
+Evaluation Criteria:
+1. Return true if the query describes any concrete observable behavior, user-facing symptom, technical anomaly, operational failure, subsystem, or specific condition.
+2. Return false ONLY if the query is entirely content-free, purely generic, or expresses a broad issue without any identifiable symptom, component, or failure mode.
+3. If uncertain, default to true.
+
+Respond with valid JSON only.
+Schema: {"is_specific_enough": true|false, "reasoning": "<one concise sentence>"}

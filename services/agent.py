@@ -41,6 +41,14 @@ def get_max_retries() -> int:
 MAX_RETRIES = MAX_RETRIES_DEFAULT
 
 
+def _get_candidate_score(cand: dict) -> float:
+    if "reranker_score" in cand:
+        return cand["reranker_score"]
+    if "score" in cand:
+        return cand["score"]
+    raise KeyError("Candidate dict missing required score key ('reranker_score' or 'score')")
+
+
 def apply_ranking_guard(
     attempt0_candidates: list[dict],
     final_candidates: list[dict],
@@ -49,7 +57,8 @@ def apply_ranking_guard(
     """
     Applies ranking guard:
     1. The attempt-0 top-1 chunk stays in the top 5.
-    2. A retry-only chunk takes rank 1 only if it beats the attempt-0 top-1 score by >= margin (default 2.0).
+    2. Any chunk other than attempt-0 top-1 may take rank 1 only if its score is >= attempt-0 top-1 score + margin.
+    Raises KeyError if candidate score key is missing.
     """
     if not attempt0_candidates or not final_candidates:
         return [dict(c) for c in final_candidates]
@@ -57,16 +66,14 @@ def apply_ranking_guard(
     guarded = [dict(c) for c in final_candidates]
     a0_top1 = dict(attempt0_candidates[0])
     a0_top1_chunk = a0_top1["chunk_id"]
-    a0_top1_score = a0_top1.get("reranker_score", a0_top1.get("score", 0.0))
-    a0_chunks = {c["chunk_id"] for c in attempt0_candidates}
+    a0_top1_score = _get_candidate_score(a0_top1)
 
-    # 1. Chunk found only on retry takes rank 1 only if score >= a0_top1_score + margin
     r1 = guarded[0]
     r1_chunk = r1["chunk_id"]
-    r1_score = r1.get("reranker_score", r1.get("score", 0.0))
-    is_retry_only = r1_chunk not in a0_chunks
+    r1_score = _get_candidate_score(r1)
 
-    if is_retry_only and r1_score < (a0_top1_score + margin):
+    # Any chunk other than attempt-0 top-1 may take rank 1 only if score >= a0_top1_score + margin
+    if r1_chunk != a0_top1_chunk and r1_score < (a0_top1_score + margin):
         # Guard blocks it from rank 1: restore attempt-0 top-1 to rank 1
         existing_idx = next((i for i, c in enumerate(guarded) if c["chunk_id"] == a0_top1_chunk), -1)
         if existing_idx != -1:
@@ -76,7 +83,7 @@ def apply_ranking_guard(
             guarded.insert(0, a0_top1)
             guarded = guarded[:5]
 
-    # 2. Attempt-0 top-1 chunk stays in the top 5
+    # Attempt-0 top-1 chunk stays in the top 5
     top5_chunks = [c["chunk_id"] for c in guarded[:5]]
     if a0_top1_chunk not in top5_chunks:
         if len(guarded) >= 5:
@@ -98,6 +105,10 @@ class AgentState(BaseModel):
     retry_count: int = 0
     abstained: bool = False
     answer: Optional[str] = None
+    abstain_node_called: bool = False
+    abstain_reasoning: Optional[str] = None
+    rewrite_raw: Optional[str] = None
+    fallback_used: bool = False
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -105,18 +116,22 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 def rewrite_query_node(state: AgentState) -> dict:
+    from services.llm import get_last_rewrite_meta
+
     if state.rewritten_query == "":
         # Attempt 0: Do NOT rewrite. Use original query to preserve Phase 2 baseline.
-        return {"rewritten_query": state.query}
+        return {"rewritten_query": state.query, "rewrite_raw": None, "fallback_used": False}
     
     new_retry_count = state.retry_count + 1
     
     if new_retry_count == 1:
         rw = rewrite_query(state.query)
-        return {"rewritten_query": rw, "retry_count": new_retry_count}
+        raw, fb = get_last_rewrite_meta()
+        return {"rewritten_query": rw, "retry_count": new_retry_count, "rewrite_raw": raw, "fallback_used": fb}
     
     # Retry attempt 2
     retry_rw = rewrite_query(state.query, previous_rewrite=state.rewritten_query)
+    raw, fb = get_last_rewrite_meta()
     
     # Guard against retry degeneration (Decision 6)
     orig_vec = embed_texts([state.rewritten_query])[0]
@@ -128,9 +143,10 @@ def rewrite_query_node(state: AgentState) -> dict:
             "Retry rewrite too similar to original (sim=%.3f) — treating as budget exhausted",
             sim,
         )
-        return {"retry_count": get_max_retries(), "rewritten_query": state.rewritten_query}
+        return {"retry_count": get_max_retries(), "rewritten_query": state.rewritten_query, "rewrite_raw": raw, "fallback_used": True}
     
-    return {"rewritten_query": retry_rw, "retry_count": new_retry_count}
+    return {"rewritten_query": retry_rw, "retry_count": new_retry_count, "rewrite_raw": raw, "fallback_used": fb}
+
 
 
 def retrieve_node(state: AgentState) -> dict:
@@ -200,11 +216,10 @@ def retrieve_node(state: AgentState) -> dict:
             cands_off = [dict(c) for c in capped]
             cands_on = apply_ranking_guard(a0_cands, cands_off, margin=2.0)
 
-            enable_guard = os.getenv("ENABLE_GUARD", "1") == "1"
-            chosen_cands = cands_on if enable_guard else cands_off
-
+            # Rule 4b: Pooling across attempts and the LLM gate always use UNGUARDED candidates.
+            # The guard is applied only to the final candidates_guard_on ranking.
             return {
-                "candidates": chosen_cands,
+                "candidates": cands_off,
                 "candidates_guard_on": cands_on,
                 "candidates_guard_off": cands_off,
             }
@@ -235,13 +250,21 @@ def abstain_node(state: AgentState) -> dict:
     if ar.abstain:
         return {
             "abstained": True,
-            "answer": "Insufficient information to answer this query from the provided postmortems."
+            "answer": "Insufficient information to answer this query from the provided postmortems.",
+            "abstain_node_called": True,
+            "abstain_reasoning": ar.reasoning,
         }
     else:
         # Fall back to generation if LLM decides not to abstain
         prompt = build_query_prompt(state.query, state.candidates)
         answer = generate(prompt, role=Role.RUNTIME)
-        return {"answer": answer, "abstained": False}
+        return {
+            "answer": answer,
+            "abstained": False,
+            "abstain_node_called": True,
+            "abstain_reasoning": ar.reasoning,
+        }
+
 
 def precheck_node(state: AgentState) -> dict:
     prompt = (
@@ -359,19 +382,11 @@ def build_scoring_graph() -> StateGraph:
     workflow.add_edge("rewrite", "retrieve")
     workflow.add_edge("retrieve", "confidence")
     
-    def route_scoring(state: AgentState) -> str:
-        # If we reached HIGH/MEDIUM, we are done (no generation)
-        if state.confidence in ("HIGH", "MEDIUM"):
-            return "end"
-        if state.retry_count < get_max_retries():
-            return "rewrite"
-        return "abstain"
-        
     workflow.add_conditional_edges(
         "confidence",
-        route_scoring,
+        route_after_confidence,
         {
-            "end": END,
+            "generate": END,
             "rewrite": "rewrite",
             "abstain": "abstain"
         }

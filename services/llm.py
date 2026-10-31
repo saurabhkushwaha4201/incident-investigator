@@ -92,11 +92,12 @@ def _get_cache_key(model: str, system: str | None, prompt: str, temperature: flo
 
 _CALL_TOKEN_LOG: list[dict] = []
 
-def record_api_call_tokens(model: str, prompt_tokens: int, completion_tokens: int, call_type: str = ""):
+def record_api_call_tokens(model: str, prompt_tokens: int, completion_tokens: int, reasoning_tokens: int = 0, call_type: str = ""):
     _CALL_TOKEN_LOG.append({
         "model": model,
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
+        "reasoning_tokens": reasoning_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
         "call_type": call_type,
     })
@@ -120,7 +121,23 @@ def generate(prompt: str, role: Role = Role.RUNTIME, system: str | None = None, 
     cache_disabled = os.getenv("LLM_CACHE_DISABLED", "0") == "1"
     cache_key = _get_cache_key(model, system, prompt, temperature)
     if not cache_disabled and cache_key in _CACHE:
-        return _CACHE[cache_key]
+        cached_val = _CACHE[cache_key]
+        if isinstance(cached_val, dict) and "text" in cached_val:
+            tok = cached_val.get("token_info")
+            if tok:
+                record_api_call_tokens(
+                    model=tok.get("model", model),
+                    prompt_tokens=tok.get("prompt_tokens", 0),
+                    completion_tokens=tok.get("completion_tokens", 0),
+                    reasoning_tokens=tok.get("reasoning_tokens", 0),
+                    call_type="cache_hit",
+                )
+            else:
+                record_api_call_tokens(model=model, prompt_tokens=0, completion_tokens=0, reasoning_tokens=0, call_type="cache_hit")
+            return cached_val["text"]
+        else:
+            record_api_call_tokens(model=model, prompt_tokens=0, completion_tokens=0, reasoning_tokens=0, call_type="cache_hit")
+            return cached_val
 
     if provider == "groq":
         res = _call_groq(prompt, model, system, temperature)
@@ -131,8 +148,13 @@ def generate(prompt: str, role: Role = Role.RUNTIME, system: str | None = None, 
     else:
         raise ValueError(f"Unknown LLM provider: '{provider}'. Expected: groq | gemini | openai")
 
-    _CACHE[cache_key] = res
-    _save_cache()
+    last_tokens = _CALL_TOKEN_LOG[-1] if _CALL_TOKEN_LOG else None
+    _CACHE[cache_key] = {
+        "text": res,
+        "token_info": dict(last_tokens) if last_tokens else None,
+    }
+    if not cache_disabled:
+        _save_cache()
     return res
 
 
@@ -237,6 +259,13 @@ class AbstainResult:
     reasoning: str
 
 
+_LAST_REWRITE_RAW: str | None = None
+_LAST_FALLBACK_USED: bool = False
+
+def get_last_rewrite_meta() -> tuple[str | None, bool]:
+    """Return (raw_rewrite_before_fallback, fallback_used) for the last rewrite_query call."""
+    return _LAST_REWRITE_RAW, _LAST_FALLBACK_USED
+
 def rewrite_query(query: str, previous_rewrite: str | None = None) -> str:
     """
     Rewrite a natural-language incident description into SRE/technical vocabulary.
@@ -253,6 +282,7 @@ def rewrite_query(query: str, previous_rewrite: str | None = None) -> str:
         Rewritten query string, stripped. Never empty — falls back to original query
         if the LLM returns an empty string.
     """
+    global _LAST_REWRITE_RAW, _LAST_FALLBACK_USED
     system = _REWRITE_RETRY_SYSTEM if previous_rewrite else _REWRITE_SYSTEM
 
     if previous_rewrite:
@@ -264,8 +294,11 @@ def rewrite_query(query: str, previous_rewrite: str | None = None) -> str:
     else:
         prompt = f"Incident description to rewrite:\n{query}"
 
-    result = generate(prompt, role=Role.RUNTIME, system=system, temperature=0.0).strip()
-    result = re.sub(r"^\s*(rewrite|rewritten query)\s*:\s*", "", result, flags=re.I).strip()
+    raw = generate(prompt, role=Role.RUNTIME, system=system, temperature=0.0).strip()
+    raw = re.sub(r"^\s*(rewrite|rewritten query)\s*:\s*", "", raw, flags=re.I).strip()
+    _LAST_REWRITE_RAW = raw
+    _LAST_FALLBACK_USED = False
+    result = raw
     
     # check similarity
     query_tokens = set(query.lower().split())
@@ -279,8 +312,10 @@ def rewrite_query(query: str, previous_rewrite: str | None = None) -> str:
 
     if not result:
         logger.warning("rewrite_query returned empty string — falling back to original query")
+        _LAST_FALLBACK_USED = True
         return query
     return result
+
 
 
 def generate_structured(
@@ -309,7 +344,23 @@ def generate_structured(
     cache_disabled = os.getenv("LLM_CACHE_DISABLED", "0") == "1"
     cache_key = _get_cache_key(model, system, prompt, 0.0)
     if not cache_disabled and cache_key in _CACHE:
-        return _CACHE[cache_key]
+        cached_val = _CACHE[cache_key]
+        if isinstance(cached_val, dict) and "structured_data" in cached_val:
+            tok = cached_val.get("token_info")
+            if tok:
+                record_api_call_tokens(
+                    model=tok.get("model", model),
+                    prompt_tokens=tok.get("prompt_tokens", 0),
+                    completion_tokens=tok.get("completion_tokens", 0),
+                    reasoning_tokens=tok.get("reasoning_tokens", 0),
+                    call_type="cache_hit",
+                )
+            else:
+                record_api_call_tokens(model=model, prompt_tokens=0, completion_tokens=0, reasoning_tokens=0, call_type="cache_hit")
+            return cached_val["structured_data"]
+        else:
+            record_api_call_tokens(model=model, prompt_tokens=0, completion_tokens=0, reasoning_tokens=0, call_type="cache_hit")
+            return cached_val
 
     for attempt in range(2):
         if provider == "groq":
@@ -328,8 +379,13 @@ def generate_structured(
                 clean_raw = clean_raw[:-3]
             clean_raw = clean_raw.strip()
             parsed = json.loads(clean_raw)
-            _CACHE[cache_key] = parsed
-            _save_cache()
+            last_tokens = _CALL_TOKEN_LOG[-1] if _CALL_TOKEN_LOG else None
+            _CACHE[cache_key] = {
+                "structured_data": parsed,
+                "token_info": dict(last_tokens) if last_tokens else None,
+            }
+            if not cache_disabled:
+                _save_cache()
             return parsed
         except json.JSONDecodeError as exc:
             logger.warning(
@@ -446,10 +502,13 @@ def _groq_call_with_retry(client, messages: list[dict], model: str, extra_kwargs
             resp = client.chat.completions.create(model=model, messages=messages, **extra_kwargs)
             actual = resp.usage.total_tokens if resp.usage else estimated_tokens
             if resp.usage:
+                details = getattr(resp.usage, "completion_tokens_details", None)
+                reasoning = getattr(details, "reasoning_tokens", 0) if details else 0
                 record_api_call_tokens(
                     model=getattr(resp, "model", model),
                     prompt_tokens=resp.usage.prompt_tokens,
                     completion_tokens=resp.usage.completion_tokens,
+                    reasoning_tokens=reasoning,
                 )
             if _GROQ_RATE_LIMIT_ENABLED:
                 groq_limiter.record(actual)

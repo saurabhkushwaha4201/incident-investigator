@@ -1,0 +1,12 @@
+[
+  {
+    "id": "F01",
+    "query": "Someone cleared the cache during business hours and within seconds the database was buried under identical queries",
+    "expected_source_doc": "Thundering herd cache flush"
+  },
+  {
+    "id": "F11",
+    "query": "Something is wrong in production, please investigate",
+    "expected_source_doc": null
+  }
+]

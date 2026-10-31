@@ -1,0 +1,52 @@
+[
+  {
+    "id": "B01",
+    "query": "Following yesterday's infrastructure migration, a small subset of clients are still experiencing connection timeouts when trying to reach our platform while everyone else connects normally",
+    "expected_source_doc": "DNS TTL stale post deploy"
+  },
+  {
+    "id": "B02",
+    "query": "A slow reporting query in the backend caused client connections to hang for a minute until incoming traffic across the entire site was refused",
+    "expected_source_doc": "API Gateway timeout too long"
+  },
+  {
+    "id": "B03",
+    "query": "Shoppers checking out this afternoon report that refreshing their payment screen randomly alters the calculated tax on their orders",
+    "expected_source_doc": "Config flag partial deploy"
+  },
+  {
+    "id": "B04",
+    "query": "Newly upgraded premium accounts are actively using paid features immediately, but our financial processing balance has zero record of payments and no credit card charges were triggered",
+    "expected_source_doc": "TLS cert expiry Stripe silent fail"
+  },
+  {
+    "id": "B05",
+    "query": "Visitors attempting to view any page under the billing management section receive notices that the requested URL does not exist, though all other platform features work as expected",
+    "expected_source_doc": "Route regex change 404 storm"
+  },
+  {
+    "id": "B06",
+    "query": "We are noticing some instability in production today, please check",
+    "expected_source_doc": null
+  },
+  {
+    "id": "B07",
+    "query": "Several customers reported that an unexpected error message appeared on their screen earlier",
+    "expected_source_doc": null
+  },
+  {
+    "id": "B08",
+    "query": "Performance feels unusually sluggish according to user feedback",
+    "expected_source_doc": null
+  },
+  {
+    "id": "B09",
+    "query": "The mobile application crashes on startup when initialized on tablets running iOS",
+    "expected_source_doc": null
+  },
+  {
+    "id": "B10",
+    "query": "The PDF export feature renders broken fonts with missing letterhead graphics and corrupted margins",
+    "expected_source_doc": null
+  }
+]
