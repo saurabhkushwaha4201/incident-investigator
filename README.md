@@ -1,4 +1,4 @@
-# 🔍 Incident Investigator
+﻿# 🔍 Incident Investigator
 
 [![CI Pipeline](https://github.com/saurabhkushwaha4201/incident-investigator/actions/workflows/ci.yml/badge.svg)](https://github.com/saurabhkushwaha4201/incident-investigator/actions/workflows/ci.yml)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/release/python-3110/)
@@ -166,7 +166,7 @@ POST /query
 
 ## 🛠️ Tech Stack
 
-| Layer | Choice | Why |
+
 |---|---|---|
 | **API** | FastAPI | Async, type-safe, auto-docs |
 | **DB + Vector** | PostgreSQL + pgvector | Free, self-hosted, exact cosine at this scale |
@@ -184,9 +184,9 @@ POST /query
 |---|---|---|
 | **0 — Data + Infrastructure** | ✅ Complete | Docker, FastAPI, 22 postmortems, eval set |
 | **1 — Naive RAG** | ✅ Complete | Chunking, embedding, cosine retrieval, Groq generation |
-| **2 — Advanced RAG** | 🔜 Next | BM25 hybrid, cross-encoder rerank, structure-aware chunking, RAGAS eval |
-| **3 — Agentic RAG** | 📅 Planned | LangGraph router + retry loop + confidence gate + log tool |
-| **3.5 — UI** | 📅 Planned | React + Vite step-trace panel via SSE streaming |
+| **2 - Advanced RAG** | ✅ Complete | BM25 hybrid, cross-encoder rerank, structure-aware chunking, pgvector |
+| **3 - Agentic RAG** | ✅ Complete | LangGraph router, precheck triage, confidence scoring, abstention. See [Phase 3 evaluation record](docs/phase3_eval_findings.md). |
+| **3.5 - UI** | 🔜 Next | React + Vite step-trace panel via SSE streaming |
 | **4 — Observability + Security**| 📅 Planned | LangSmith tracing, prompt injection defense, RBAC |
 
 ---
@@ -221,4 +221,12 @@ pytest tests/test_phase1.py -v
 
 ---
 
-*Phase 0 + 1 complete. See [`docs/interview_story.md`](docs/interview_story.md) for the full project narrative.*
+
+## Known Issues
+
+- **Out-of-corpus generation defect (Phase 3)**: When the confidence judge rates an out-of-corpus query as `HIGH` or `MEDIUM`, the generation node produces answers not grounded in retrieved incidents. In one run, 3 of the 6 generated out-of-corpus answers contained unsupported statements. The generation step will be refactored to require strict citations matching retrieved incident IDs before the Phase 3.5 UI ships.
+- **Retries default is 0**: LLM query-rewrite retries gave no measured accuracy gain on the 35-query eval set (one main run; 4 of 35 queries retried, 0 of 3 known misses recovered). `MAX_RETRIES_DEFAULT` is set to 0 in the current build.
+
+---
+
+*Phase 3 complete. Resume bullet and evaluation record in [`docs/phase3_eval_findings.md`](docs/phase3_eval_findings.md).*

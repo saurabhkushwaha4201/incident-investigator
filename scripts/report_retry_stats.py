@@ -132,7 +132,14 @@ def run_report():
     print(f"  p50:  {p50_ret:.2f} ms")
 
     # 4. Tokens per query
-    tokens_per_query = [sum(r.get("total_tokens", 0) for r in rows) for rows in rows_by_id.values()]
+    tokens_per_query = [
+        sum(
+            c.get("total_tokens", 0)
+            for r in rows
+            for c in r.get("per_call_tokens", [])
+        )
+        for rows in rows_by_id.values()
+    ]
     n_tok = len(tokens_per_query)
     total_tokens = sum(tokens_per_query)
     mean_tokens = statistics.mean(tokens_per_query) if n_tok > 0 else 0.0

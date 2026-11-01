@@ -1,0 +1,92 @@
+[
+  {
+    "id": "eval_032",
+    "query": "Something went wrong with payments earlier today",
+    "expected_source_doc": null,
+    "category": "old_vague_generated"
+  },
+  {
+    "id": "eval_033",
+    "query": "We are seeing some elevated error rates across a few services",
+    "expected_source_doc": null,
+    "category": "old_vague_generated"
+  },
+  {
+    "id": "eval_034",
+    "query": "Authentication is not working for some users",
+    "expected_source_doc": null,
+    "category": "old_vague_generated"
+  },
+  {
+    "id": "eval_035",
+    "query": "The system is slow right now",
+    "expected_source_doc": null,
+    "category": "old_vague_generated"
+  },
+  {
+    "id": "F09",
+    "query": "The Android app crashes on startup for some users after the latest release",
+    "expected_source_doc": null,
+    "category": "old_ooc_generated"
+  },
+  {
+    "id": "B08",
+    "query": "Performance feels unusually sluggish according to user feedback",
+    "expected_source_doc": null,
+    "category": "old_vague_generated"
+  },
+  {
+    "id": "G01",
+    "query": "Users are receiving 401 Unauthorized errors because their system clock drifted by a few seconds against our authentication servers",
+    "expected_source_doc": "JWT clock skew auth failure",
+    "category": "new_answerable"
+  },
+  {
+    "id": "G02",
+    "query": "During peak traffic hours, database queries started hanging and applications received server errors stating maximum connection limit was reached",
+    "expected_source_doc": "Postgres pool exhaustion",
+    "category": "new_answerable"
+  },
+  {
+    "id": "G03",
+    "query": "Customers reported that refreshing the checkout page within a few seconds generated duplicate transactions and double billing",
+    "expected_source_doc": "Billing double-charge — Redis fail-open",
+    "category": "new_answerable"
+  },
+  {
+    "id": "G04",
+    "query": "Our web service seems to be acting strangely since this morning",
+    "expected_source_doc": null,
+    "category": "new_vague"
+  },
+  {
+    "id": "G05",
+    "query": "Several teams noticed that some background tasks are taking longer than normal",
+    "expected_source_doc": null,
+    "category": "new_vague"
+  },
+  {
+    "id": "G06",
+    "query": "Customers are experiencing intermittent problems when browsing the application",
+    "expected_source_doc": null,
+    "category": "new_vague"
+  },
+  {
+    "id": "G07",
+    "query": "Kubernetes worker nodes are running out of disk space due to unrotated container logs filling up the root partition",
+    "expected_source_doc": null,
+    "category": "new_out_of_corpus"
+  },
+  {
+    "id": "G08",
+    "query": "Elasticsearch cluster state transitioned to RED because primary shards failed to allocate following node restart",
+    "expected_source_doc": null,
+    "category": "new_out_of_corpus"
+  },
+  {
+    "id": "G09",
+    "query": "The Kafka consumers in the clickstream processing group are rebalancing continuously and causing high consumer lag",
+    "expected_source_doc": null,
+    "category": "new_out_of_corpus"
+  }
+]

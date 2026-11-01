@@ -242,6 +242,28 @@ def generate_node(state: AgentState) -> dict:
     return {"answer": answer}
 
 
+_INCIDENT_TITLE_CACHE: Optional[Dict[str, str]] = None
+
+
+def get_incident_title(incident_id: str) -> str:
+    """Lazily resolve and cache incident title by incident_id from the database."""
+    global _INCIDENT_TITLE_CACHE
+    from services.utils import norm_id
+    nid = norm_id(incident_id)
+    if _INCIDENT_TITLE_CACHE is None:
+        from models.db_models import Incident
+        db = SessionLocal()
+        try:
+            incidents = db.query(Incident.id, Incident.title).all()
+            _INCIDENT_TITLE_CACHE = {norm_id(i.id): i.title for i in incidents}
+        except Exception:
+            # Do not cache failure permanently; return unmapped ID and retry on next call
+            return incident_id
+        finally:
+            db.close()
+    return _INCIDENT_TITLE_CACHE.get(nid, incident_id)
+
+
 def abstain_node(state: AgentState) -> dict:
     top3 = state.candidates[:3]
     # Check if we should genuinely abstain even after retries
@@ -258,11 +280,25 @@ def abstain_node(state: AgentState) -> dict:
         }
     else:
         # Option B: return deterministic list of retrieved incident titles and summaries, no generate call, no model text
+        from services.utils import norm_id
         formatted_cands = []
-        for i, c in enumerate(state.candidates[:5], 1):
-            title = c.get("incident_title") or c.get("title") or c.get("incident_id", "Unknown")
-            summary = c.get("chunk_summary") or (c.get("chunk_text", "")[:150] + "...")
-            formatted_cands.append(f"{i}. {title}: {summary}")
+        seen_incidents = set()
+        for c in state.candidates:
+            inc_id = norm_id(c.get("incident_id", ""))
+            if inc_id in seen_incidents:
+                continue
+            seen_incidents.add(inc_id)
+            title = get_incident_title(inc_id) if inc_id else ""
+            if not title or title == inc_id:
+                title = c.get("incident_title") or c.get("title") or title or "Unknown"
+            raw_summary = c.get("chunk_summary") or ""
+            if len(raw_summary.strip()) < 20 and c.get("chunk_text"):
+                summary = c.get("chunk_text")[:150] + "..."
+            else:
+                summary = raw_summary or (c.get("chunk_text", "")[:150] + "...")
+            formatted_cands.append(f"{len(formatted_cands) + 1}. {title}: {summary}")
+            if len(formatted_cands) == 5:
+                break
         titles_summary = "Retrieved candidate incidents (low confidence):\n" + "\n".join(formatted_cands)
         return {
             "answer": titles_summary,
