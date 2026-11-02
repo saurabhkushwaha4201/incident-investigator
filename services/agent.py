@@ -26,6 +26,7 @@ from services.llm import (
 )
 
 import os
+import re
 
 MAX_RETRIES_DEFAULT = 0
 
@@ -236,9 +237,58 @@ def confidence_check_node(state: AgentState) -> dict:
     return updates
 
 
+def validate_citations(answer: str, candidates: list[dict]) -> tuple[bool, list[str]]:
+    """
+    Validates that an answer explicitly cites at least one retrieved incident using
+    the canonical format `[incident: <id>]`.
+
+    Accepts an answer ONLY if:
+    1. It contains at least one [incident: <id>].
+    2. Every cited ID is in the retrieved candidates' incident_ids.
+    3. No cited ID is outside that set.
+
+    Returns:
+        (is_valid, list_of_cited_ids)
+    """
+    if not answer or not candidates:
+        return False, []
+
+    from services.utils import norm_id
+
+    raw_citations = re.findall(r"\[incident:\s*([^\]]+)\]", answer, flags=re.IGNORECASE)
+    if not raw_citations:
+        return False, []
+
+    cited_ids = [c.strip() for c in raw_citations if c.strip()]
+    if not cited_ids:
+        return False, []
+
+    allowed_ids = set()
+    for c in candidates:
+        cand_id = c.get("incident_id") or c.get("id")
+        if cand_id:
+            allowed_ids.add(norm_id(cand_id).strip().lower().replace('\u2011', '-'))
+
+    for cid in cited_ids:
+        norm_cid = norm_id(cid).strip().lower().replace('\u2011', '-')
+        if norm_cid not in allowed_ids:
+            return False, cited_ids
+
+    return True, cited_ids
+
+
 def generate_node(state: AgentState) -> dict:
+    from services.llm import INVESTIGATOR_SYSTEM_PROMPT
     prompt = build_query_prompt(state.query, state.candidates)
-    answer = generate(prompt, role=Role.RUNTIME)
+    system = INVESTIGATOR_SYSTEM_PROMPT if os.getenv("ENABLE_INVESTIGATOR_SYSTEM_PROMPT", "1") == "1" else None
+    answer = generate(prompt, role=Role.RUNTIME, system=system, temperature=0.0)
+    if os.getenv("ENABLE_CITATION_VALIDATOR", "1") == "1":
+        is_valid, _ = validate_citations(answer, state.candidates)
+        if not is_valid:
+            return {
+                "answer": "Insufficient evidence in the incident database to answer this query.",
+                "abstained": True,
+            }
     return {"answer": answer}
 
 
