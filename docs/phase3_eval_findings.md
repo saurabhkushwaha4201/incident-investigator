@@ -225,14 +225,14 @@ Both runs used identical model configuration and temperature 0, consistent with 
 
 ---
 
-## 9. Grounded Resume Claims
+## 9. Resume Claims from Committed Results
 
 Based strictly on committed evaluation artifacts:
 1. **Retrieval Baseline Reproduction**: Reproduced Phase 2 hybrid retrieval at **23 / 30 Top-1** and **27 / 30 Top-5** on a 30-query answerable evaluation set on a clean git tree (`results/retries_off_run1.jsonl`).
 2. **Empirical Measurement of Query Rewriting**: Measured that agentic LLM query-rewriting retries provided **no accuracy gain** on this set (**23 / 30 Top-1** with retries enabled vs. **23 / 30** without retries; one main run; 4 retries across 35 queries, none of the 3 known hard misses recovered).
 3. **Classification Noise at Temperature 0**: Measured confidence-label and abstain-judge variation across 4 evaluation runs at temperature 0, identifying label shifts on **9 of 30 queries** and an abstain-judge decision flip that altered the Top-1 gate result by 1 query.
 4. **Prompt Generalization vs. Overfitting**: Found that an initial triage prompt scoring **5 / 5** abstentions on in-corpus vague queries scored **1 / 5** when rewritten without evaluation-derived exemplars.
-5. **Generation on Out-of-Corpus Queries**: Found that the generation step produced unsupported statements on **3 of the 6 generated answers** (`eval_032`, `eval_035`, `F09`) when run without its system prompt (due to a wiring omission in `generate_node`) after the confidence judge rated them `HIGH` or `MEDIUM`; the other three were clarifying questions or generic checklists. (To be re-measured after the wiring fix).
+5. **Generation & System Prompt Wiring (Phase 3b)**: In one unpinned-temperature run with the system prompt wired in, 3 of 3 answerable queries cited the expected incident (n=3) and 8 of 9 generated answers passed a strict citation check; results are single samples.
 
 *(Claims of guaranteed abstention rates, guardrail immunity, or elimination of hallucination are omitted as unsupported by empirical data.)*
 
@@ -240,8 +240,8 @@ Based strictly on committed evaluation artifacts:
 
 ## 10. Phase 3 Follow-Up & Priorities
 
-1. **Defect 1 (Highest Priority): System Prompt Wiring & Grounded Citation Constraint (Phase 3b)**:
-   The generation step in Phase 3 suffered from an architectural wiring bug (missing system prompt) as well as ungrounded generation on out-of-corpus queries with `HIGH`/`MEDIUM` confidence ratings. Phase 3b executes a pre-registered 3-arm evaluation over `data/eval_set_gen_v4.json` to isolate the wiring fix from structural validation.
+1. **Defect 1 (Highest Priority): System Prompt Wiring & Citation Validation Constraint (Phase 3b)**:
+   The generation step in Phase 3 suffered from an architectural wiring bug (missing system prompt) as well as ungrounded generation on out-of-corpus queries with `HIGH`/`MEDIUM` confidence ratings. Phase 3b executed a pre-registered 3-arm evaluation over `data/eval_set_gen_v4.json` to isolate the wiring fix from structural validation.
 2. **Defect 2: Calibrated Answerability Judge**:
    Replace the current prompt-based confidence check with an explicit answerability classifier trained to distinguish topical relevance from factual answerability.
 3. **Transition to Phase 3.5**:

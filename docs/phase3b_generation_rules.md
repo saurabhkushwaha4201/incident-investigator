@@ -79,10 +79,11 @@ The evaluation set consists of 15 queries:
    - Count of semantic misattributions (valid citation format on wrong retrieved incident).
 2. **Protocol & Execution Disclosures**:
    - Structured triage calls (`check_confidence`, `check_abstain`) ran pinned at temperature 0.0.
-   - **Temperature Disclosure**: `generate_node` was called without a `temperature` parameter, executing at Groq's default temperature (~1.0 / 0.7), NOT temperature 0.0. Individual arm generations are single stochastic samples subject to sampling variance.
+   - **Temperature Disclosure**: `generate_node` was called without a `temperature` parameter, executing at Groq's default temperature (value not recorded), NOT temperature 0.0. Individual arm generations are single stochastic samples subject to sampling variance.
    - All runs executed with caching disabled (`LLM_CACHE_DISABLED=1`).
    - Smoke testing was performed on `eval_032` and `G01` prior to executing the recorded runs.
    - All evaluation rows in `results/phase3b_arm*.jsonl` have `dirty: true` and record commit `3d6d680` (the pre-registration commit), as evaluation runner scripts and test suites were written and evaluated in the working tree prior to landing commit `57d904c`.
+   - **Deviation (2026-11-22)**: the pre-registered manual-reading metric (unsupported statements or live system claims) was dropped after results were seen. Its earlier summary counts for the three arms had no written rubric and conflict with the eval_032 finding above, where the answer asserted users were not charged. No replacement metric was added; only structural counts are reported.
 
 ---
 
@@ -124,15 +125,15 @@ Because live generation ran at unpinned temperature, comparing Arm B directly ag
 - **Total queries**: 15
 - **Triage exits before generation**: 6 / 15 (1 precheck rejection `G04`, 4 gate abstains `G05`, `G07`, `G08`, `G09`, and 1 low-confidence Option B list `F09`).
 - **Generated answers reaching generator**: 9
-- **Generated answers passing offline validator**: **8 of 9 (88.9%)**
-- **Generated answers failing offline validator**: **1 of 9 (11.1%)** (`G06`, which cited prefix `[incident: 2b3441aa]` instead of full UUID).
+- **Generated answers passing offline validator**: **8 of 9**
+- **Generated answers failing offline validator**: **1 of 9** (`G06`, which cited prefix `[incident: 2b3441aa]` instead of full UUID).
 
 ---
 
 ### Key Empirical Findings
 
 1. **System Prompt Wiring Fix Matters**:
-   - In Arm A (system prompt omitted), 0 of 10 generated answers contained canonical bracket citations, and answerable queries (`G02`, `G03`) received fabricated incident reports with invented incident IDs.
+   - In Arm A (system prompt omitted), 0 of 9 generated answers contained canonical bracket citations, and answerable queries (`G02`, `G03`) received fabricated incident reports with invented incident IDs.
    - In Arm B (system prompt wired in), 3 of 3 answerable test queries (`G01`, `G02`, `G03`, sample size n=3) cited the exact expected in-corpus incident IDs (`5ce43e05`, `2e79f2ca`, `ec71ebf1`).
 
 2. **Semantic Misattribution (Known Limitation Confirmed)**:

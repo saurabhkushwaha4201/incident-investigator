@@ -1,4 +1,4 @@
-﻿# 🔍 Incident Investigator
+# 🔍 Incident Investigator
 
 [![CI Pipeline](https://github.com/saurabhkushwaha4201/incident-investigator/actions/workflows/ci.yml/badge.svg)](https://github.com/saurabhkushwaha4201/incident-investigator/actions/workflows/ci.yml)
 [![Python 3.11](https://img.shields.io/badge/python-3.11-blue.svg)](https://www.python.org/downloads/release/python-3110/)
@@ -224,9 +224,20 @@ pytest tests/test_phase1.py -v
 
 ## Known Issues
 
-- **Out-of-corpus generation defect (Phase 3)**: When the confidence judge rates an out-of-corpus query as `HIGH` or `MEDIUM`, the generation node produces answers not grounded in retrieved incidents. In one run, 3 of the 6 generated out-of-corpus answers contained unsupported statements. The generation step will be refactored to require strict citations matching retrieved incident IDs before the Phase 3.5 UI ships.
-- **Retries default is 0**: LLM query-rewrite retries gave no measured accuracy gain on the 35-query eval set (one main run; 4 of 35 queries retried, 0 of 3 known misses recovered). `MAX_RETRIES_DEFAULT` is set to 0 in the current build.
+- **Citation misattribution**: The deterministic citation validator enforces candidate set membership (every cited ID must have been retrieved), but cannot detect semantic misattribution where an in-corpus incident is cited for an unrelated query (e.g., citing a TLS certificate failure for a vague payment complaint).
+- **"Insufficient evidence" with citations**: The generator can produce responses stating "Insufficient evidence" while citing related incidents matching individual symptoms. Because valid citation brackets are present, the validator marks the query as answered (`abstained=False`).
+- **Confidence judge measures relevance, not answerability**: The confidence gate assesses topical similarity to retrieved chunks rather than factual answerability. Vague or out-of-corpus queries with coincidental keyword matches can receive `MEDIUM` or `HIGH` confidence and reach generation.
+- **Unpinned generation temperature in Phase 3/3b**: Generation in Phase 3 and Phase 3b evaluation runs ran with the provider default temperature (value not recorded) due to an unpinned parameter in `generate_node`. Temperature is now pinned to `0.0` in code (`generate_node(..., temperature=0.0)`).
+- **Retries default is 0**: LLM query-rewrite retries gave no measured accuracy gain on the 35-query eval set (one main run; 4 of 35 queries retried, 0 of 3 known misses recovered). `MAX_RETRIES_DEFAULT` is set to 0.
+- **Timeout cleanup limitation**: The worker thread checks `cancel_event` between graph steps, and `join(1.0)` waits at most 1 second on timeout. An in-flight step (such as an external Groq API call) can outlive the lock release, meaning background execution may continue briefly after the client receives a timeout error event.
+- **Endpoint tests require running Postgres**: `tests/test_investigate_endpoint.py` and other endpoint tests require Postgres (Docker container `ai-incident-rag-db-1`) to be running, because `main.py` creates database tables on import and initializes the BM25 index during the FastAPI lifespan.
+- **Terminal state classification text matching**: `classify_terminal` in `services/ui_state.py` matches answer text prefixes (`"This query is too vague"`, `"Retrieved candidate incidents..."`) to detect precheck rejections and Option B low-confidence lists, and inspects `nodes_executed` which is present only in saved evaluation rows. While it functions correctly on live states via fallback flags, it relies partly on text-matching rather than purely structural enum state.
+- **UI smoke raw trace attribution artifact**: The committed raw capture `results/ui_smoke_raw.txt` predates the worker thread step-attribution fix. In that run, the worker ran ahead before the consumer dequeued steps, causing the 1086 tokens from `confidence` to be attributed to `retrieve` in the logged trace. The underlying per-node attribution has since been fixed in `routers/investigate.py` to capture timestamps and token counts directly at step completion.
+- **Offline mode in test suite (`conftest.py`)**: `tests/conftest.py` sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1` globally so tests run quickly without hanging on network calls. If a test is ever run in an environment lacking locally cached Hugging Face models (`cross-encoder/ms-marco-MiniLM-L-6-v2` or `all-MiniLM-L6-v2`), it will fail with an offline load error rather than downloading from the hub.
 
 ---
 
-*Phase 3 complete. Resume bullet and evaluation record in [`docs/phase3_eval_findings.md`](docs/phase3_eval_findings.md).*
+## 📌 Key Resume Bullet / Result
+> "In one unpinned-temperature run with the system prompt wired in, 3 of 3 answerable queries cited the expected incident (n=3) and 8 of 9 generated answers passed a strict citation check; results are single samples."
+
+*Phase 3 complete. Full evaluation record in [`docs/phase3_eval_findings.md`](docs/phase3_eval_findings.md).*
