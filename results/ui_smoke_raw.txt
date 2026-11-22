@@ -1,0 +1,33 @@
+event: node_start
+data: {"node": "precheck"}
+
+event: node_end
+data: {"node": "precheck", "latency_ms": 2352, "tokens": 397}
+
+event: node_start
+data: {"node": "rewrite"}
+
+event: node_end
+data: {"node": "rewrite", "latency_ms": 3, "tokens": 0}
+
+event: node_start
+data: {"node": "retrieve"}
+
+event: node_end
+data: {"node": "retrieve", "latency_ms": 4765, "tokens": 1086}
+
+event: node_start
+data: {"node": "confidence"}
+
+event: node_end
+data: {"node": "confidence", "latency_ms": 1, "tokens": 0}
+
+event: node_start
+data: {"node": "generate"}
+
+event: node_end
+data: {"node": "generate", "latency_ms": 943, "tokens": 992}
+
+event: final
+data: {"terminal_state": "refusal", "answer": "Insufficient evidence in the incident database to answer this query.", "confidence": "MEDIUM", "abstained": true, "citations": [], "total_tokens": 2475, "total_latency_ms": 8066, "trace": [{"node": "precheck", "latency_ms": 2352, "tokens": 397}, {"node": "rewrite", "latency_ms": 3, "tokens": 0}, {"node": "retrieve", "latency_ms": 4765, "tokens": 1086}, {"node": "confidence", "latency_ms": 1, "tokens": 0}, {"node": "generate", "latency_ms": 943, "tokens": 992}], "caveat": null}
+

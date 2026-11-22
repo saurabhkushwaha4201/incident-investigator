@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from db.database import Base, engine, SessionLocal
-from routers import incidents, query
+from routers import incidents, query, investigate
 from services.bm25_index import BM25Index
 
 
@@ -34,16 +35,31 @@ app = FastAPI(
     title="Incident Investigator",
     description=(
         "Semantic search + reasoning over an org's incident history. "
-        "Ingests postmortems and synthetic logs, answers incident descriptions "
-        "with grounded root-cause analysis and citations.\n\n"
-        "Phase 2: hybrid BM25 + vector retrieval with cross-encoder reranking."
+        "Ingests postmortems and synthetic logs, answers incident descriptions, "
+        "root-cause analysis with citations.\n\n"
+        "Phase 2: hybrid BM25 + vector retrieval with cross-encoder reranking.\n"
+        "Phase 3: LangGraph agentic triage with confidence gating and citation validation.\n"
+        "Phase 3.5: SSE streaming investigation API."
     ),
-    version="0.2.0",
+    version="0.3.0",
     lifespan=lifespan,
+)
+
+# CORS configuration restricted to Vite dev origin
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 app.include_router(incidents.router)
 app.include_router(query.router)
+app.include_router(investigate.router)
 
 
 @app.get("/health")

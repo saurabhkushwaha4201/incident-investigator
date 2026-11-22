@@ -111,6 +111,7 @@ class AgentState(BaseModel):
     rewrite_raw: Optional[str] = None
     fallback_used: bool = False
     low_confidence: bool = False
+    raw_answer: Optional[str] = None
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -286,10 +287,11 @@ def generate_node(state: AgentState) -> dict:
         is_valid, _ = validate_citations(answer, state.candidates)
         if not is_valid:
             return {
+                "raw_answer": answer,
                 "answer": "Insufficient evidence in the incident database to answer this query.",
                 "abstained": True,
             }
-    return {"answer": answer}
+    return {"raw_answer": answer, "answer": answer}
 
 
 _INCIDENT_TITLE_CACHE: Optional[Dict[str, str]] = None
