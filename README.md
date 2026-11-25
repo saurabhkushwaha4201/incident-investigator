@@ -241,3 +241,5 @@ pytest tests/test_phase1.py -v
 > "In one unpinned-temperature run with the system prompt wired in, 3 of 3 answerable queries cited the expected incident (n=3) and 8 of 9 generated answers passed a strict citation check; results are single samples."
 
 *Phase 3 complete. Full evaluation record in [`docs/phase3_eval_findings.md`](docs/phase3_eval_findings.md).*
+
+*(Note: Phase 3 results were measured before Candidate A.)*

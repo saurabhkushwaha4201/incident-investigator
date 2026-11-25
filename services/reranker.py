@@ -24,11 +24,33 @@ Latency:
   rerank()            — measured in scripts/benchmark_reranker.py (~2126ms on real corpus)
   rerank_by_summary() — measured in scripts/benchmark_reranker_summary.py (Step 2 target)
 """
+import os
+from typing import Optional, Dict
 from sentence_transformers import CrossEncoder
 
 # Loaded once at startup. First load downloads ~65MB to HuggingFace cache.
 # Shared by both rerank() and rerank_by_summary() — one model instance, not two.
 _reranker = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+
+_INCIDENT_TITLE_CACHE: Optional[Dict[str, str]] = None
+
+
+def _get_incident_title(incident_id: str) -> Optional[str]:
+    global _INCIDENT_TITLE_CACHE
+    if _INCIDENT_TITLE_CACHE is None:
+        from db.database import SessionLocal
+        from models.db_models import Incident
+        db = SessionLocal()
+        try:
+            incidents = db.query(Incident.id, Incident.title).all()
+            _INCIDENT_TITLE_CACHE = {
+                str(i.id).strip().lower().replace('\u2011', '-'): i.title
+                for i in incidents
+            }
+        finally:
+            db.close()
+    norm = incident_id.strip().lower().replace('\u2011', '-')
+    return _INCIDENT_TITLE_CACHE.get(norm)
 
 
 def rerank(query: str, candidates: list[dict], top_k: int = 5) -> list[dict]:
@@ -54,7 +76,17 @@ def rerank(query: str, candidates: list[dict], top_k: int = 5) -> list[dict]:
     if not candidates:
         return []
 
-    pairs = [(query, c["chunk_text"]) for c in candidates]
+    enable_candidate_a = os.getenv("ENABLE_CANDIDATE_A", "1") in ("1", "true", "True")
+    if enable_candidate_a:
+        pairs = []
+        for c in candidates:
+            iid = str(c.get("incident_id", "")).strip().lower()
+            title = _get_incident_title(iid) if iid else None
+            text = f"{title}. {c['chunk_text']}" if title else c["chunk_text"]
+            pairs.append((query, text))
+    else:
+        pairs = [(query, c["chunk_text"]) for c in candidates]
+
     scores = _reranker.predict(pairs)
 
     ranked = sorted(zip(candidates, scores), key=lambda x: -x[1])
