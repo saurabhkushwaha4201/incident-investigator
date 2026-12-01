@@ -7,6 +7,8 @@ Implements the flow:
 import logging
 import numpy as np
 from typing import Optional, List, Dict, Any
+
+logger = logging.getLogger(__name__)
 from pydantic import BaseModel, Field
 
 from langgraph.graph import StateGraph, END

@@ -106,7 +106,7 @@ A candidate improvement will be accepted and merged into production **if and onl
 
 1. **Sample Size:** While $n = 37$ queries provides coverage across all 22 postmortems and 6 services, sampling variance across queries remains; run-to-run noise is zero. Strict zero-regression gating on the combined 43 existing scored queries ($30 + 8 + 5 = 43$) protects against regressions.
 2. **Exact Count Reporting:** All metrics must be reported as raw fractional counts (e.g., $23 / 30$, $5 / 8$, $4 / 5$, $X / 37$), avoiding misleading percentage comparisons on small subsets.
-3. **`eval_001` Diagnostic Plan:** `raw_answer` instrumentation has been committed (`0be1707`) and verified. In accordance with the agreed plan, no isolated live API calls are spent on `eval_001`; its diagnosis will be captured automatically during the RAGAS evaluation run where generated answers are produced across the benchmark.
+3. **`eval_001` Diagnostic Plan:** `raw_answer` instrumentation has been committed (SSE endpoint commit, 2026-11-22) and verified. In accordance with the agreed plan, no isolated live API calls are spent on `eval_001`; its diagnosis will be captured automatically during the RAGAS evaluation run where generated answers are produced across the benchmark.
 4. **UI Scaffolding Deferred:** Frontend React development remains paused until Phase 2 retrieval tuning and RAGAS evaluations are completed and documented.
 
 ---

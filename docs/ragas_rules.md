@@ -85,7 +85,7 @@ If `eval_001` does not abstain under the final Candidate A + `temperature=0.0` c
   - Top-1 retrieval incident IDs for `eval_001` and `eval_002` in `.venv-ragas` (`SQLAlchemy==2.0.58`) matched `results/phase2_candidate_a.jsonl`.
 - **`eval_001` Classification:**
   - Classified as `answer_insufficient` (model wrote *"Insufficient evidence..."* and cited two incidents, `ec71ebf1-d7a9-4f9f-a784-f66149e2c1dd` and `f9429508-884d-4337-a87b-ed8b60cc8ada`; `raw_answer` equals `answer`; `abstained` is `False`). None of outcomes A, B, or C applies.
-  - *(Note: The earlier Phase 3.5 stream capture on `eval_001` ended in refusal prior to Candidate A and `raw_answer` instrumentation; the two runs differ and the earlier refusal remains unexplained.)*
+  - *(Note: The earlier Phase 3.5 stream capture (`results/ui_smoke_raw.txt`) on `eval_001` ended in refusal prior to Candidate A and `raw_answer` instrumentation; that trace shows `confidence: MEDIUM`, `abstained: true`, and that `generate` ran, placing the refusal after generation rather than precheck or the confidence gate, though its cause remains unexplained.)*
 - **Pre-Registered Full-Run Amendments:**
   - **Judge `max_tokens`:** Set to `4096` once (`ChatGroq(..., max_tokens=4096)`) because of the smoke `LLMDidNotFinishException` failures.
   - **Full Run Scope & Key Split:** All 12 queries (`eval_001`–`eval_012`), all 4 metrics, fixed order, one run (`results/ragas_full.jsonl`). Key A (`GROQ_API_KEY`): `eval_001`–`eval_006`. Key B (`GROQ_API_KEY2`): `eval_007`–`eval_012`. If a key hits its daily token cap, stop and resume the next day from the next query in fixed order.
@@ -100,26 +100,28 @@ Evaluated in two sequential batches (`eval_001`–`eval_006` via `GROQ_API_KEY`;
 
 ### Per-Query Scores (12 Queries, Fixed Order, No Averages)
 
-| ID | Terminal State | Conf | Top-1 | `context_precision` | `context_recall` | `faithfulness` | `answer_relevancy` | Pipeline Tokens | Judge Tokens | Notes |
-|---|---|---|---|---|---|---|---|---|---|---|
-| `eval_001` | `answer` | `HIGH` | `match` | 0.8333 | 1.0000 | 0.4286 | 0.6518 | 2,803 | 26,589 | `raw_answer` contains `"Insufficient evidence"` mid-text; classified `answer`/`HIGH` |
-| `eval_002` | `answer` | `MEDIUM` | `match` | 0.5000 | 0.5000 | 0.7143 | `null (RateLimitError)` | 2,959 | 25,196 | |
-| `eval_003` | `answer` | `MEDIUM` | `match` | 0.7556 | 0.7500 | 0.8000 | 0.7225 | 2,724 | 16,758 | |
-| `eval_004` | `answer` | `HIGH` | `match` | 0.6792 | 1.0000 | 0.8000 | `null (TypeError)` | 2,761 | 15,837 | |
-| `eval_005` | `answer` | `MEDIUM` | `match` | 1.0000 | 0.3333 | 0.8333 | 0.6371 | 2,682 | 19,827 | |
-| `eval_006` | `answer` | `HIGH` | `match` | 1.0000 | 1.0000 | `null (LLMDidNotFinishException)` | `null (RateLimitError)` | 2,937 | 26,389 | |
-| `eval_007` | **`low_confidence_list`** | `LOW` | `match` | 1.0000 | 0.4000 | 0.6667* | 0.1394* | 2,251 | 18,373 | **Flagged: candidate list, not generated answer** |
-| `eval_008` | `answer` | `HIGH` | `match` | 1.0000 | 1.0000 | 0.8000 | 0.3570 | 2,664 | 15,818 | |
-| `eval_009` | **`low_confidence_list`** | `LOW` | `match` | 1.0000 | 1.0000 | 0.5000* | 0.0048* | 2,086 | 18,471 | **Flagged: candidate list, not generated answer** |
-| `eval_010` | `answer` | `MEDIUM` | `match` | 1.0000 | 1.0000 | 0.8889 | `null (TypeError)` | 2,703 | 17,607 | |
-| `eval_011` | `answer` | `HIGH` | `match` | 0.8875 | 1.0000 | 0.8000 | 0.1854 | 2,612 | 22,298 | |
-| `eval_012` | `answer` | `HIGH` | `match` | 1.0000 | 0.8000 | 0.7778 | 0.7038 | 2,728 | 20,795 | |
+| ID | Terminal State | Conf | Agrees w/ Cand. A Log | Expected Rank | `context_precision` | `context_recall` | `faithfulness` | `answer_relevancy` | Pipeline Tokens | Judge Tokens | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `eval_001` | `answer` | `HIGH` | `match` | 1 | 0.8333 | 1.0000 | 0.4286 | 0.6518 | 2,803 | 26,589 | `raw_answer` contains `"Insufficient evidence"` mid-text; classified `answer`/`HIGH` |
+| `eval_002` | `answer` | `MEDIUM` | `match` | 1 | 0.5000 | 0.5000 | 0.7143 | `null (RateLimitError)` | 2,959 | 25,196 | |
+| `eval_003` | `answer` | `MEDIUM` | `match` | 1 | 0.7556 | 0.7500 | 0.8000 | 0.7225 | 2,724 | 16,758 | |
+| `eval_004` | `answer` | `HIGH` | `match` | 4 | 0.6792 | 1.0000 | 0.8000 | `null (TypeError)` | 2,761 | 15,837 | Retrieved Top-1 `2e79f2ca` (`rank=4` for expected `11869c1e`); cited `11869c1e` (in candidates; correctness not assessed) |
+| `eval_005` | `answer` | `MEDIUM` | `match` | 1 | 1.0000 | 0.3333 | 0.8333 | 0.6371 | 2,682 | 19,827 | |
+| `eval_006` | `answer` | `HIGH` | `match` | 1 | 1.0000 | 1.0000 | `null (LLMDidNotFinishException)` | `null (RateLimitError)` | 2,937 | 26,389 | |
+| `eval_007` | **`low_confidence_list`** | `LOW` | `match` | 1 | 1.0000 | 0.4000 | 0.6667* | 0.1394* | 2,251 | 18,373 | **Flagged: candidate list, not generated answer** |
+| `eval_008` | `answer` | `HIGH` | `match` | 1 | 1.0000 | 1.0000 | 0.8000 | 0.3570 | 2,664 | 15,818 | |
+| `eval_009` | **`low_confidence_list`** | `LOW` | `match` | 1 | 1.0000 | 1.0000 | 0.5000* | 0.0048* | 2,086 | 18,471 | **Flagged: candidate list, not generated answer** |
+| `eval_010` | `answer` | `MEDIUM` | `match` | 1 | 1.0000 | 1.0000 | 0.8889 | `null (TypeError)` | 2,703 | 17,607 | |
+| `eval_011` | `answer` | `HIGH` | `match` | 1 | 0.8875 | 1.0000 | 0.8000 | 0.1854 | 2,612 | 22,298 | |
+| `eval_012` | `answer` | `HIGH` | `match` | 1 | 1.0000 | 0.8000 | 0.7778 | 0.7038 | 2,728 | 20,795 | |
 
 *\*`eval_007` and `eval_009` ended as `low_confidence_list`; their response-dependent metrics (`faithfulness` and `answer_relevancy`) evaluated a retrieved summary list rather than a generated answer. (`context_precision` and `context_recall` do not use `response`.)*
 *Note: `"answer: 10"` (`10 of 12`) is a `terminal_state` count only and must not be read as a success rate (e.g., `eval_001` contains `"Insufficient evidence"` mid-text yet classified `answer`/`HIGH` because `classify_terminal` checks `startswith("insufficient evidence")`).*
+*Note: `Agrees w/ Cand. A Log` (`top1_match`) reflects agreement with `candidate_a_top1_incident_id` in `results/phase2_candidate_a.jsonl`, not expected-incident correctness; `Expected Rank` shows the expected incident's rank from `results/phase2_candidate_a.jsonl` (`1` on `11 of 12` rows, `4` on `eval_004`).*
 
 ### Counts, Tokens, and Null Breakdown
-- **Top-1 field check:** `top1_match = match` on `12 of 12` rows in `results/ragas_full.jsonl` (recorded by `scripts/run_ragas.py` during execution).
+- **Candidate A log agreement & expected rank:** `top1_match = match` (agrees with `results/phase2_candidate_a.jsonl` Top-1, not expected-incident correctness) on `12 of 12` rows. In `results/phase2_candidate_a.jsonl`, the expected incident ranked `1` on `11 of 12` rows (including `eval_007` and `eval_009`) and `4` on `eval_004`.
+- **Post-hoc descriptive citation check (not in resume claims):** Comparing 8-character incident ID prefixes against `expected_incident_id` in `results/phase2_candidate_a.jsonl`, `10 of 10` `answer` rows cited their expected incident ID (`eval_001` also cited a second retrieved incident, `f9429508`); the `2` `low_confidence_list` rows (`eval_007`, `eval_009`) cited none.
 - **Terminal states (`12` queries):** `answer`: `10`, `low_confidence_list`: `2` (`eval_007`, `eval_009`).
 - **Token totals:**
   - Key A (`eval_001`–`eval_006`): pipeline `16,866`, judge `130,596`, combined `147,462`.
@@ -132,7 +134,8 @@ Evaluated in two sequential batches (`eval_001`–`eval_006` via `GROQ_API_KEY`;
   - `answer_relevancy`: `4 / 12` null (`rate_limit=2`: `eval_002`, `eval_006` `RateLimitError`; `other=2` non-rate-limit errors: `eval_004`, `eval_010` `TypeError`).
 
 ### Required Caveats & Findings
-- **Flagged `low_confidence_list` Rows (`eval_007`, `eval_009`):** The confidence gate rated `LOW` where Top-1 matched; cause not investigated. Because both ended as `low_confidence_list`, their `faithfulness` and `answer_relevancy` scores evaluate a retrieved candidate list rather than a generated answer and are excluded from any generation-quality statement.
+- **Flagged `low_confidence_list` Rows (`eval_007`, `eval_009`):** The confidence gate rated `LOW` even though the expected incident ranked `1` in `results/phase2_candidate_a.jsonl`; cause not investigated. Because both ended as `low_confidence_list`, their `faithfulness` and `answer_relevancy` scores evaluate a retrieved candidate list rather than a generated answer and are excluded from any generation-quality statement.
 - **Same-Model Judge Caveat:** The judge LLM (`openai/gpt-oss-20b`) is the exact same model used for runtime answer generation, which can inflate scores due to self-judging bias.
 - **`answer_relevancy` Caveat:** `answer_relevancy` is not usable here as an answer-quality metric: it scored `low_confidence_list` candidate lists (`0.1394` on `eval_007`, `0.0048` on `eval_009`), scored low on grounded, cited `answer` rows (`0.3570` on `eval_008`, `0.1854` on `eval_011`), scored higher on `eval_001` (`0.6518`) despite its `"Insufficient evidence"` text than on `eval_008` or `eval_011`, and failed on `4 / 12` queries. It does not track answer quality in this run.
+- **`eval_004` Expected vs. Top-1 Retrieval (`11869c1e` vs. `2e79f2ca`):** For `eval_004`, Candidate A retrieved `2e79f2ca-6d2d-48b6-b394-72ae179c8507` at Top-1 (`top1_match=match` reflects consistency with `results/phase2_candidate_a.jsonl`, not expected-doc Top-1), while the expected incident `11869c1e-ae0e-4a06-a6fa-0bf73ab3e822` (*Idempotent upsert race billing undercount*) ranked `4` in `results/phase2_candidate_a.jsonl`. The generated answer cited only `11869c1e-ae0e-4a06-a6fa-0bf73ab3e822` (present in the retrieved candidates and matching the expected ID); answer correctness was not assessed.
 - **`eval_001` Outcome Under Amended Rules:** Under `max_tokens=4096` and `temperature=0.0`, `eval_001` produced `terminal_state: answer` (`confidence: HIGH`, `abstained: False`, `raw_answer == answer`), citing both `ec71ebf1-d7a9-4f9f-a784-f66149e2c1dd` and `f9429508-884d-4337-a87b-ed8b60cc8ada` before stating `"Insufficient evidence to determine which of these (or another issue) caused the current double-charge reports"` mid-text and listing log checks. All 4 RAGAS metrics succeeded (`0.8333`, `1.0000`, `0.4286`, `0.6518`). Because the query did not abstain (`abstained=False`), **none of pre-registered outcomes A, B, or C applies** (per Section 6). Across the three recorded `eval_001` runs — earlier SSE `refusal`, RAGAS smoke `answer_insufficient`, and RAGAS full `answer` — `eval_001` produced **three different outcomes across three runs under non-identical configs**.

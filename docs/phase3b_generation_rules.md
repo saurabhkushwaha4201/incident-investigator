@@ -82,7 +82,7 @@ The evaluation set consists of 15 queries:
    - **Temperature Disclosure**: `generate_node` was called without a `temperature` parameter, executing at Groq's default temperature (value not recorded), NOT temperature 0.0. Individual arm generations are single stochastic samples subject to sampling variance.
    - All runs executed with caching disabled (`LLM_CACHE_DISABLED=1`).
    - Smoke testing was performed on `eval_032` and `G01` prior to executing the recorded runs.
-   - All evaluation rows in `results/phase3b_arm*.jsonl` have `dirty: true` and record commit `3d6d680` (the pre-registration commit), as evaluation runner scripts and test suites were written and evaluated in the working tree prior to landing commit `57d904c`.
+   - All evaluation rows in `results/phase3b_arm*.jsonl` have `dirty: true` and record `commit_hash` `3d6d680` (pre-rewrite SHA recorded in the rows; commit no longer exists after history cleanup), as evaluation runner scripts and test suites were written and evaluated in the working tree prior to landing the Phase 3b implementation commit (2026-11-02).
    - **Deviation (2026-11-22)**: the pre-registered manual-reading metric (unsupported statements or live system claims) was dropped after results were seen. Its earlier summary counts for the three arms had no written rubric and conflict with the eval_032 finding above, where the answer asserted users were not charged. No replacement metric was added; only structural counts are reported.
 
 ---

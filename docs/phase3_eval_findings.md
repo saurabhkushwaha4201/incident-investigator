@@ -234,7 +234,7 @@ Based strictly on committed evaluation artifacts:
 4. **Prompt Generalization vs. Overfitting**: Found that an initial triage prompt scoring **5 / 5** abstentions on in-corpus vague queries scored **1 / 5** when rewritten without evaluation-derived exemplars.
 5. **Generation & System Prompt Wiring (Phase 3b)**: In one unpinned-temperature run with the system prompt wired in, 3 of 3 answerable queries cited the expected incident (n=3) and 8 of 9 generated answers passed a strict citation check; results are single samples.
 
-*(Claims of guaranteed abstention rates, guardrail immunity, or elimination of hallucination are omitted as unsupported by empirical data.)*
+*(Claims of guaranteed abstention rates, guardrail immunity, or elimination of hallucination are omitted as unsupported by empirical data. [`docs/resume_claims.md`](resume_claims.md) supersedes any differing phrasing in items 4–5 above.)*
 
 ---
 

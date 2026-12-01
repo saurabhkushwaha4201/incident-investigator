@@ -18,7 +18,6 @@ Run A (chunking-only) uses run_eval.py unchanged (retrieve_top_k, no BM25, no re
 Why three separate runs:
   All three layers (chunking, BM25, reranker) were built together but must be
   measured independently to answer "which layer fixed which failure mode."
-  See implementation_plan.md sequencing section.
 
 Additional output vs run_eval.py:
   - Per-query latency (ms) — feeds Phase 3 agentic-retry budget decision

@@ -32,6 +32,5 @@ Thumbs.db
 # Postgres data volume (managed by Docker)
 pgdata/
 scratch/
-llm_cache.json
-
+study/
 llm_cache.json
