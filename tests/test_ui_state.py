@@ -68,3 +68,43 @@ def test_classify_live_agent_state_dict():
         "low_confidence": False,
     }
     assert classify_terminal(live_answer_state) == "answer"
+
+
+def test_classify_structured_flags_override_text_prefixes():
+    """Structured flags (precheck_rejected, insufficient_evidence) classify cleanly without prefix matching."""
+    assert classify_terminal({
+        "abstained": True,
+        "precheck_rejected": True,
+        "answer": "Custom vague query message",
+        "candidates": [{"incident_id": "dummy"}],
+        "confidence": "HIGH",
+    }) == "precheck_rejected"
+
+    assert classify_terminal({
+        "abstained": True,
+        "insufficient_evidence": True,
+        "answer": "Cited related event [incident: ec71ebf1-d7a9-4f9f-a784-f66149e2c1dd] before noting insufficient evidence mid-text.",
+    }) == "answer_insufficient"
+
+    # Validator refusal (abstained=True, insufficient_evidence=False) must still stay 'refusal'
+    assert classify_terminal({
+        "abstained": True,
+        "insufficient_evidence": False,
+        "answer": "Insufficient evidence in the incident database to answer this query.",
+        "candidates": [{"incident_id": "dummy"}],
+        "confidence": "HIGH",
+    }) == "refusal"
+
+
+def test_classify_mid_text_insufficient_evidence_legacy_state():
+    """Mid-text 'insufficient evidence' in legacy un-abstained state classifies as answer_insufficient."""
+    legacy_eval_001_shape = {
+        "abstained": False,
+        "answer": (
+            "Primary hypothesis [incident: ec71ebf1-d7a9-4f9f-a784-f66149e2c1dd]. "
+            "Insufficient evidence to determine which of these caused the current double-charge reports."
+        ),
+        "candidates": [{"incident_id": "ec71ebf1-d7a9-4f9f-a784-f66149e2c1dd"}],
+        "confidence": "HIGH",
+    }
+    assert classify_terminal(legacy_eval_001_shape) == "answer_insufficient"

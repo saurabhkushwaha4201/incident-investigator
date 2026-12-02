@@ -165,3 +165,24 @@ def test_generate_node_passes_temperature_zero(monkeypatch):
 
     assert "temperature" in passed_kwargs
     assert passed_kwargs["temperature"] == 0.0
+
+
+def test_mid_text_insufficient_evidence_with_valid_citations_sets_abstained(monkeypatch):
+    """Valid citations combined with mid-text 'insufficient evidence' sets abstained=True and insufficient_evidence=True."""
+    from services.ui_state import classify_terminal
+
+    answer_text = (
+        f"Related history [incident: {CAND_ID_1}]. "
+        "Insufficient evidence to confirm whether this caused the current outage."
+    )
+    monkeypatch.setattr("services.agent.generate", lambda *args, **kwargs: answer_text)
+
+    state = AgentState(query="test query", candidates=SAMPLE_CANDIDATES)
+    result = generate_node(state)
+
+    assert result["raw_answer"] == answer_text
+    assert result["answer"] == answer_text
+    assert result["abstained"] is True
+    assert result["insufficient_evidence"] is True
+    assert classify_terminal(result) == "answer_insufficient"
+    assert classify_terminal({**state.model_dump(), **result}) == "answer_insufficient"

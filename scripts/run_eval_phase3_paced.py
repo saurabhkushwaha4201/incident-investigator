@@ -7,7 +7,7 @@ import subprocess
 import traceback
 
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from services.agent import build_scoring_graph, AgentState, get_max_retries, _get_candidate_score
+from services.agent import build_scoring_graph, AgentState, get_max_retries, is_guard_enabled, _get_candidate_score
 from services.llm import get_call_token_log, clear_call_token_log, _ROLE_CONFIG, Role
 
 def parse_args():
@@ -64,7 +64,7 @@ def run():
         os.environ["MAX_RETRIES_OVERRIDE"] = str(args.max_retries)
 
     max_retries = get_max_retries()
-    enable_guard = os.getenv("ENABLE_GUARD", "1") == "1"
+    enable_guard = is_guard_enabled()
 
     # Determine mode
     if args.mode == "live":

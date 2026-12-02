@@ -113,3 +113,59 @@ def test_guard_raises_on_missing_score_key():
 
     with pytest.raises(KeyError, match="Candidate dict missing required score key"):
         apply_ranking_guard(a0_cands_valid, retry_cands_invalid, margin=2.0)
+
+
+def test_retrieve_node_honors_enable_guard_env(monkeypatch):
+    """retrieve_node honors ENABLE_GUARD ('1' uses cands_on, '0' uses cands_off) on retries."""
+    from services.agent import AgentState, retrieve_node
+
+    class DummyDB:
+        def close(self):
+            pass
+
+    a0_c1 = {
+        "chunk_id": "c1",
+        "incident_id": "11111111-1111-1111-1111-111111111111",
+        "chunk_text": "Attempt 0 top chunk",
+        "chunk_summary": "Summary 1",
+        "reranker_score": 10.0,
+    }
+    retry_c2 = {
+        "chunk_id": "c_retry",
+        "incident_id": "22222222-2222-2222-2222-222222222222",
+        "chunk_text": "Retry top chunk",
+        "chunk_summary": "Summary 2",
+        "reranker_score": 11.0,
+    }
+
+    def fake_scores(query, cands, top_k=20):
+        score_map = {"c1": 9.5, "c_retry": 11.0}  # retry leads +1.0 over a0_c1's 10.0 (< 2.0 margin)
+        out = [{**c, "reranker_score": score_map[c["chunk_id"]]} for c in cands]
+        out.sort(key=lambda x: -x["reranker_score"])
+        return out[:top_k]
+
+    monkeypatch.setattr("services.agent.SessionLocal", lambda: DummyDB())
+    monkeypatch.setattr("services.agent.BM25Index", lambda db: object())
+    monkeypatch.setattr("services.agent.retrieve_hybrid", lambda db, q, idx: [dict(retry_c2)])
+    monkeypatch.setattr("services.agent.rerank_by_summary", fake_scores)
+    monkeypatch.setattr("services.agent.rerank", fake_scores)
+
+    state = AgentState(
+        query="orig",
+        rewritten_query="retry query",
+        retry_count=1,
+        candidates=[dict(a0_c1)],
+        attempt0_candidates=[dict(a0_c1)],
+    )
+
+    monkeypatch.setenv("ENABLE_GUARD", "1")
+    res_on = retrieve_node(state)
+    assert res_on["candidates"][0]["chunk_id"] == "c1"
+    assert res_on["candidates_guard_on"][0]["chunk_id"] == "c1"
+    assert res_on["candidates_guard_off"][0]["chunk_id"] == "c_retry"
+
+    monkeypatch.setenv("ENABLE_GUARD", "0")
+    res_off = retrieve_node(state)
+    assert res_off["candidates"][0]["chunk_id"] == "c_retry"
+    assert res_off["candidates_guard_on"][0]["chunk_id"] == "c1"
+    assert res_off["candidates_guard_off"][0]["chunk_id"] == "c_retry"

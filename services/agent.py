@@ -44,6 +44,11 @@ def get_max_retries() -> int:
 MAX_RETRIES = MAX_RETRIES_DEFAULT
 
 
+def is_guard_enabled() -> bool:
+    """Return True when the post-retry ranking guard is enabled (default on)."""
+    return os.getenv("ENABLE_GUARD", "1").strip().lower() in ("1", "true", "yes")
+
+
 def _get_candidate_score(cand: dict) -> float:
     if "reranker_score" in cand:
         return cand["reranker_score"]
@@ -114,6 +119,8 @@ class AgentState(BaseModel):
     fallback_used: bool = False
     low_confidence: bool = False
     raw_answer: Optional[str] = None
+    insufficient_evidence: bool = False
+    precheck_rejected: bool = False
 
 
 def _cosine_similarity(a: list[float], b: list[float]) -> float:
@@ -220,11 +227,10 @@ def retrieve_node(state: AgentState) -> dict:
             a0_cands = state.attempt0_candidates or []
             cands_off = [dict(c) for c in capped]
             cands_on = apply_ranking_guard(a0_cands, cands_off, margin=2.0)
+            selected = cands_on if is_guard_enabled() else cands_off
 
-            # Rule 4b: Pooling across attempts and the LLM gate always use UNGUARDED candidates.
-            # The guard is applied only to the final candidates_guard_on ranking.
             return {
-                "candidates": cands_off,
+                "candidates": selected,
                 "candidates_guard_on": cands_on,
                 "candidates_guard_off": cands_off,
             }
@@ -292,8 +298,16 @@ def generate_node(state: AgentState) -> dict:
                 "raw_answer": answer,
                 "answer": "Insufficient evidence in the incident database to answer this query.",
                 "abstained": True,
+                "insufficient_evidence": False,
             }
-    return {"raw_answer": answer, "answer": answer}
+    if "insufficient evidence" in answer.lower():
+        return {
+            "raw_answer": answer,
+            "answer": answer,
+            "abstained": True,
+            "insufficient_evidence": True,
+        }
+    return {"raw_answer": answer, "answer": answer, "insufficient_evidence": False}
 
 
 _INCIDENT_TITLE_CACHE: Optional[Dict[str, str]] = None
@@ -385,7 +399,11 @@ def precheck_node(state: AgentState) -> dict:
     try:
         data = generate_structured(prompt, system=PRECHECK_SYSTEM_PROMPT)
         if not data.get("is_specific_enough", True):
-            return {"abstained": True, "answer": "This query is too vague to search the incident database. Please provide more details like service names, error codes, or specific symptoms."}
+            return {
+                "abstained": True,
+                "precheck_rejected": True,
+                "answer": "This query is too vague to search the incident database. Please provide more details like service names, error codes, or specific symptoms.",
+            }
     except Exception as e:
         logger.warning(f"precheck_node failed: {e}")
     return {}
